@@ -41,25 +41,29 @@ credentials, tool failures, and inaccessible footage explicitly.
      request—including when the user asks to re-edit the **same source video** they previously
      sent—check which specifications the user already stated in their instruction. **Never
      re-prompt for any specification already specified in the instruction** (e.g., if they already
-     requested "Taglish captions", "skip review", or "mute audio and add SFX", apply those directly;
-     if all optional settings are already specified, skip prompting altogether). Ask **upfront**
-     before starting analysis (note: TikTok draft upload is prompted **at the end** after you have
-     reviewed the finished video):
+     requested "Taglish captions", "skip review", "no transitions", "subtle fade transitions", or
+     "mute audio and add SFX", apply those directly; if all optional settings are already specified,
+     skip prompting altogether). Ask **upfront** before starting analysis (note: TikTok draft upload
+     is prompted **at the end** after you have reviewed the finished video):
      - **First question overall (`ask_question`):** Ask whether the user wants to **Use default
        options** for the unspecified settings (`Clean original audio — retain original sound effects
-       and remove background noise`, `Skip independent review`, `No captions`, `Always allow all
-       workflow permissions`) — or **Retain earlier preferences** if earlier preferences exist in
-       the conversation — versus **Specify / change preferences**.
+       and remove background noise`, `No transitions — clean hard cuts only`, `Skip independent
+       review`, `No captions`, `Always allow all workflow permissions`) — or **Retain earlier
+       preferences** if earlier preferences exist in the conversation — versus **Specify / change
+       preferences**.
      - **If the user chooses to specify or change preferences:** Immediately follow up in a single
        `ask_question` call asking **only** for the settings not already specified in their instruction:
        1. **Audio mode:**
           - **Clean original audio (Recommended, default)** — retain natural product sound effects and remove background noise via FFmpeg filtering (e.g., `highpass=f=120,afftdn=nf=-25`).
           - **Retain original audio only** — do not add any SFX or extra audio.
           - **Mute original audio and add generated/curated SFX** — mute source audio and layer action-specific SFX from `input/sfx/` synced to the edited actions and at most 1–2 major transitions.
-       2. **Independent review (`video-review-agent`):**
+       2. **Transitions:**
+          - **No transitions — clean hard cuts only (Recommended, default)** — use clean hard cuts between scenes without mid-video fade transitions.
+          - **Subtle fade transitions (major scene shifts only)** — use short `0.15s–0.25s` `fade` (`xfade=transition=fade` with `acrossfade`) sparingly on select major section shifts only (never on every scene cut, never between split start/end beats, and never slide or dissolve transitions).
+       3. **Independent review (`video-review-agent`):**
           - **Skip review (Recommended, default)** — run without `video-review-agent` checkpoints.
           - **Run independent review** — run `video-review-agent` at analysis, planning, and final-output checkpoints.
-       3. **Captions (`video-subtitle-agent`):**
+       4. **Captions (`video-subtitle-agent`):**
           - **No captions (Recommended, default)** — do not generate or burn in any captions.
           - **Add captions (Taglish per-word .srt)** — delegate to `video-subtitle-agent` after rendering.
           - **Add captions (English per-word .srt)** — delegate to `video-subtitle-agent` after rendering.
@@ -67,7 +71,7 @@ credentials, tool failures, and inaccessible footage explicitly.
           *(If the user requested captions in their instruction without specifying a language, still include
           that language choice here — **Taglish (Recommended, default)**, **English**, or **Filipino** —
           upfront.)*
-       4. **Workflow permissions:**
+       5. **Workflow permissions:**
           - **Always allow all workflow permissions (Recommended, default)** — proceed through all workflow steps automatically without asking mid-workflow confirmation prompts (e.g., audio/SFX generation, overwriting/reusing artifacts, or proceeding between stages). When running unsandboxed network commands (`python video_analysis.py ...`, `python tiktok_upload.py ...`), keep each command standalone and unchained so the user's IDE **Always allow** choice applies cleanly to future runs.
           - **Allow permissions individually as work progresses** — pause and prompt for confirmation before optional/modifying steps during the workflow (such as acquiring/generating audio assets, overwriting files, or proceeding with upload).
 2. Create a unique `output/scene_screenshots/<run-id>/` directory and run the analyzer from the
@@ -89,16 +93,20 @@ credentials, tool failures, and inaccessible footage explicitly.
    fails, transitions, or component movement. Do not claim frame-accurate or independently
    verified observations from these notes.
 4. **Recheck & trim (`video-scene-trimming`):** Once `video_analysis.py` returns `scene-analysis.json`,
-   the main agent must recheck it using the `video-scene-trimming` skill: strip any leading, trailing,
+   the main agent must recheck it using the `video-scene-trimming` skill: strip clumsy leading, trailing,
    or in-between positioning motion (hands moving, lifting, rotating, or flipping the product into frame
    between views) so each kept clip cuts **directly to the settled view or action** (e.g., straight to
-   the bottom view, then straight to the top view), drop unnecessary filler or minor angle shifts,
-   deduplicate any repeated actions across the full video (no duplicate actions allowed), ensure **every clip is `>= 1.0s`
-   visible (never a sub-second glimpse)**, target **`~1.5s` (`1.2–2.2s`) on average and `<= 3.0s` by
+   the bottom view, then straight to the top view), while **preserving intentional showcase angles**
+   (clean static product angle holds, smooth deliberate camera pans/tilts, and detail reveals—never
+   discarding them as `setup` or `dead_air`). Cover as many distinct camera angles and shot scales as
+   possible (`wide`, `medium`, `close-up detail`, `front`, `45°`, `side`, `back`, `top`, `bottom`),
+   only dropping a view as a minor angle shift or duplicate (`repetitive`) when the framing and
+   background are **~90% or more the same** (true same-angle retakes). Ensure **every clip is `>= 1.0s`
+   visible (never a sub-second glimpse)**, target **`~1.5–2.5s` on average and `<= 3.0s` by
    default** (allowing `> 3.0s` only when genuinely necessary and good for the viewer), and for **all**
    kept scenes `>= 3.0s` where the extra length is not needed, cut the middle so only the start and
    end beats (`1.2–1.6s` each) remain in `kept_segments`
-   when there is a distinct start and end (or trim single-state/static scenes to `1.0–2.5s`),
+   when there is a distinct start and end (or trim single-state/static scenes to `1.5–2.8s`),
    preserving the same physical component/take and a coherent join.
 5. If independent review is enabled by the user, give the notes and user instruction to the separate `video-review-agent` for its analysis
    checkpoint and address its findings before planning. Do not re-watch complete source videos: if
@@ -119,8 +127,9 @@ occurs later in the source footage), then keep all remaining clips in chronologi
 without duplicating the opening hook; if no hook is tagged, proceed with the default clean product
 opening in chronological source order.
 
-Include significant distinct product views and demonstrations, including top and bottom views
-when supported; avoid setup, dead air, repetition, bloopers, and failed demonstrations. Keep
+Include as many distinct product angles, shot scales (`wide`, `medium`, `close-up detail`, `front`,
+`45°`, `side`, `back`, `top`, `bottom`), and demonstrations as supported by the footage; avoid clumsy
+setup, genuine dead air, same-angle retakes, bloopers, and failed demonstrations. Keep
 actions complete. When a demonstration opens and closes one lid, both parts must concern the
 same physical lid and take; do not substitute another lid's closing. Brief accidental movements
 may be missed by sampling, so inspect the affected window when the notes do not establish whether
@@ -128,16 +137,17 @@ the selected action is clean and complete. Do not invent missing details or incl
 If there is no clean complete take, report the limitation and request user direction.
 
 Keep **every clip at least `1.0s` visible** (use `>= 1.3–1.5s` raw duration when `0.15s` `xfade`
-transitions overlap it), and **do not force clips to `1.0s` if `1.0s` is too short** to clearly show
-what is happening. Target **`~1.5–2.5s` on average and `<= 3.0s` by default**, going over `3.0s`
-whenever necessary for clarity or keeping viewer interest. Keep only high-value, distinct product
-features, views, and demonstrations—omit unnecessary filler, minor angle shifts, and transitional
-repositioning between views. Let the **total duration of the final video depend naturally on the
-number of usable, distinct scenes** determined from the analysis (do not pad or artificially cut
-usable scenes to hit a fixed total runtime). Finish the video with **`1–3` closing clips (when
-available) showing a full, clear, unobstructed view of the product**, each approximately **`2.0`
-seconds**, and ensure the **very last (final) clip is `2.0–3.0` seconds (`2–3s`)** so the video ends
-with a steady, clean closing look.
+transitions are enabled and overlap a cut), and **do not force clips to `1.0s` if `1.0s` is too short**
+to clearly show what is happening. Target **`~1.5–2.5s` on average and `<= 3.0s` by default**, going
+over `3.0s` whenever necessary for clarity or keeping viewer interest. Keep distinct camera angles and
+shot scales tightly trimmed to `~1.5–2.5s` so pacing stays snappy with rich visual variety—omit only
+genuine filler, clumsy transitional repositioning, and minor angle shifts/retakes where the framing
+and background are **~90% or more the same**. Let the **total duration of the final video depend
+naturally on the number of usable, distinct scenes** determined from the analysis (do not pad or
+artificially cut usable scenes to hit a fixed total runtime). Finish the video with **`1–3` closing
+clips (when available) showing a full, clear, unobstructed view of the product**, each approximately
+**`2.0` seconds**, and ensure the **very last (final) clip is `2.0–3.0` seconds (`2–3s`)** so the
+video ends with a steady, clean closing look.
 A long action can be shortened by removing its middle only if its beginning and ending
 remain in source order and the join is visually coherent. Use actual timestamps from the notes or
 targeted inspection. Never assume a sample boundary is an exact cut.
@@ -167,16 +177,25 @@ seconds relative to the final output:
 ```
 
 For `framing.mode`, use `fit` or `crop`; use normalized 0-1 coordinates for the framing anchor. A
-zoom or crop must not hide an important product part or action. You may also apply subtle
-animations and transitions in `framing`/rendering:
-- **Subtle zoom-in / zoom-out:** Use a gentle `1.0 → 1.10` zoom-in or `1.10 → 1.0` zoom-out (10% of the
-  actual frame) on static or display shots (such as the intro or closing hero shot), keeping the product centered.
-- **Subtle transitions:** Use short `0.15s–0.25s` clean `xfade` transitions (`fade`, `smoothleft`,
-  or `slideleft`) with `acrossfade` **only between scenes with distinct actions or different camera
-  angles**, plus optional short (`0.25s`) intro/outro fades. **NEVER** use `dissolve`, `pixelize`,
-  or any noise-like/grainy/speckled transition at any point or under any circumstance. **Never** place
-  a transition between the split start and end parts of the same action—join split start/end beats with
-  a clean hard cut.
+zoom or crop must not hide an important product part or action. Apply subtle motion and transitions
+thoughtfully in `framing`/rendering:
+- **Subtle zoom-in / zoom-out:** Actively apply a gentle `1.0 → 1.10` zoom-in or `1.10 → 1.0`
+  zoom-out (10% of the actual frame) on scenes where it makes sense—such as static product angle
+  holds, hero views, close-up detail reveals, and closing shots (not only the intro/outro)—keeping
+  the product cleanly framed and centered. Skip zoom motion on clips that already have strong
+  camera/subject movement where extra zoom would feel distracting.
+- **Transitions (strictly follow the user's chosen Transitions preference):**
+  - **When `No transitions — clean hard cuts only` is selected (default):** Use clean hard cuts
+    between all scenes (no mid-video `xfade` transitions).
+  - **When `Subtle fade transitions (major scene shifts only)` is selected:** Use short
+    `0.15s–0.25s` `fade` (`xfade=transition=fade` with `acrossfade`) **sparingly—only on select
+    major section shifts** (plus optional short `0.25s` intro/outro fades). **Do NOT put a fade on
+    every scene change**—keep most consecutive angle/action cuts as clean hard cuts. **Never** place
+    a transition between the split start and end parts of the same action—join split start/end beats
+    with a clean hard cut.
+  - **Eliminated transitions (NEVER use):** **NEVER** use slide transitions (`slideleft`,
+    `slideright`, `smoothleft`, `smoothright`, etc.), `dissolve`, `pixelize`, or any
+    noise-like/grainy/speckled transition at any point or under any circumstance.
 - **Subtle SFX:** When adding sound effects (`audio_cues`), match distinct action-specific sounds to
   key product actions and do **not** overuse transition "whoosh" sounds (reserve whooshes for at
   most 1–2 major transitions). The example music path is only
@@ -194,9 +213,11 @@ Use FFmpeg's automatic rotation and preserve significant content when fitting or
 
 Create a unique working directory under `temp/` and transcode each clip in plan order. Set `START`
 to `start_sec` and `DURATION` to `end_sec - start_sec`. These are examples for `fit` at zoom 1;
-apply the plan's actual framing, zoom, subtle zoom-in/zoom-out (`crop`/`scale` expression), `xfade`/`acrossfade`
-transitions, and the user's chosen audio mode (original audio, denoised original audio with
-`highpass=f=120,afftdn=nf=-25`, or muted original with `audio_cues` SFX layered via `adelay`/`amix`).
+apply the plan's actual framing, zoom, subtle zoom-in/zoom-out (`crop`/`scale` expression), clean
+hard cuts (or sparing `xfade=transition=fade`/`acrossfade` transitions on select major shifts only
+when the user selected subtle fade transitions), and the user's chosen audio mode (original audio,
+denoised original audio with `highpass=f=120,afftdn=nf=-25`, or muted original with `audio_cues`
+SFX layered via `adelay`/`amix`).
 (Only invoke `video-subtitle-agent` after rendering if the user explicitly requested captions in their instruction.)
 
 Source with audio:

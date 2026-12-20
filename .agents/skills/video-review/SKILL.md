@@ -37,16 +37,20 @@ Compare the plan with the notes, user instruction, and any targeted evidence:
 - Require valid source IDs and finite bounds within source durations; clips must be nonempty,
   nonoverlapping, and strictly chronological within each source. Multiple sources follow the
   analysis `videos` order without returning to an earlier source.
-- Require the significant product views and distinct demonstrations supported by the notes,
-  including complementary top and bottom views. Reject known failures, unnecessary repetitions,
-  lead-in/trailing setup (lifting, positioning, or grip adjustments before the action begins),
-  incomplete actions, unsupported claims, and skipped required views.
+- Require distinct product angles, shot scales (`wide`, `medium`, `close-up detail`, `front`, `45°`,
+  `side`, `back`, `top`, `bottom`), and demonstrations supported by the notes, including clean
+  intentional showcase angles and smooth camera pans/tilts. Reject known failures, true same-angle
+  retakes (~90%+ same background and framing), clumsy lead-in/trailing setup (lifting, positioning,
+  or grip adjustments before the action begins), incomplete actions, unsupported claims, and skipped
+  required views.
 - Inspect only a relevant source window when notes cannot establish whether a selected action is
   clean, complete, or concerns the same physical part and take. Do not accept one lid's closing
   as the ending of a different lid's opening.
-- Review the hook, pacing, framing, and audio cues for instruction fit and available
-  evidence. Cropping must preserve important product parts, and cue assets must be available.
-  Fail the plan if captions or subtitles are included when the user did not explicitly request them.
+- Review the hook, pacing, framing, zoom, transitions, and audio cues for instruction fit and
+  available evidence. Cropping must preserve important product parts, and cue assets must be
+  available. Fail the plan if captions or subtitles are included when the user did not explicitly
+  request them, if slide/dissolve/grainy transitions are planned, or if transitions violate the
+  user's chosen Transitions preference.
 
 Fail for observed problems. Mark a required check unverified when notes and targeted inspection
 cannot establish the answer. Do not approve a plan that depends on invented or unresolved details.
@@ -56,10 +60,11 @@ cannot establish the answer. Do not approve a plan that depends on invented or u
 Inspect the final video, including each cut and its surrounding frames, and listen when possible.
 Compare its order, visible actions, framing, transitions, captions, and audio cues with the plan. Fail for
 missing or unexpected content, failures, cut-off actions, wrong part identity, missing important
-views, transitions/dissolves placed between the split start and end parts of the same action (which
-must use a hard cut), unexpected subtitles/captions (when not requested by the user), incorrect requested captions,
-unrendered cues, or changed source order. Probe the output and compare
-its container, dimensions, frame rate, codecs, audio, and duration with the requested
+views, slide/dissolve/grainy transitions, transitions used when the user chose clean hard cuts only,
+fades overused on every scene cut, transitions placed between the split start and end parts of the
+same action (which must use a hard cut), unexpected subtitles/captions (when not requested by the
+user), incorrect requested captions, unrendered cues, or changed source order. Probe the output and
+compare its container, dimensions, frame rate, codecs, audio, and duration with the requested
 specifications and plan, allowing normal frame and audio-packet rounding.
 
 Compare `selected-plan.json`, the final scene record, and screenshots with the rendered video.

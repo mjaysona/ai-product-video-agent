@@ -73,6 +73,7 @@ Skip this section if you only want local video editing/rendering. To upload draf
 2. **Ask the agent to edit your video:**
    - Editing preferences are asked upfront at the start:
      - **Audio mode:** Clean original audio (`Recommended, default`), Retain original audio only, or Mute original audio + add SFX
+     - **Transitions:** No transitions — clean hard cuts only (`Recommended, default`) or Subtle fade transitions on major scene shifts only (no slide transitions)
      - **Independent review:** Skip review (`Recommended, default`) or Run independent review
      - **Captions:** No captions (`Recommended, default`) or per-word `.srt` captions (`Taglish`, `English`, or `Filipino`)
      - **Workflow permissions:** Always allow all workflow permissions (`Recommended, default`) or Allow permissions individually as work progresses
@@ -92,7 +93,7 @@ Skip this section if you only want local video editing/rendering. To upload draf
 
 ## How Analysis & Caching Work
 
-- [video_analysis.py](./video_analysis.py) analyzes each source video in **60-second windows** sampled at **1.0 fps** (configurable in `video_analysis.py`), tagging `1–3` strong hook candidates (`is_hook: true` / `hook_segments`) and discarding setup, dead air, fails, and repetitions.
+- [video_analysis.py](./video_analysis.py) analyzes each source video in **60-second windows** sampled at **2.0 fps** (configurable in `video_analysis.py`), tagging `1–3` strong hook candidates (`is_hook: true` / `hook_segments`), preserving distinct camera angles and shot scales, and discarding clumsy setup, genuine dead air, fails, and same-angle retakes.
 - Matching window analyses are cached locally under `temp/gemini-analysis-cache/` by content hash, window bounds, model, sampling, prompt, and schema. Delete cache files if you want a completely fresh API run.
 - Default render output is `1080x1920`, `30 fps` MP4 (`libx264` + `aac`); final video duration scales with the number of usable scenes from the analysis (with a `2–3s` final closing clip).
 
