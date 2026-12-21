@@ -1,0 +1,1010 @@
+"""Render an edit plan JSON into normal, fast, or account-style muted MP4 video(s).
+
+Supports 9 signature muted account style presets (3 per account, no clip cap):
+- Account 1 (Slow pacing, 1.0x, for slow/chill TikTok songs; active clips <3.0s, 3.0s holds only on still/shake-free shots):
+    account1_slow_v1  Slow Unboxing Ritual (1.0x, zero zoom animation, sparing 0.30s section fades)
+    account1_slow_v2  Aesthetic Lifestyle Mood (1.0x, no box, alternating 1.00<->1.08 breathing, soft 0.30s fades)
+    account1_slow_v3  Close-Up Detail Study (1.0x, slow 1.10->1.00 pull-out reveals, clean hard cuts)
+- Account 2 (Fast pacing, 1.5x-2.4x, for upbeat/high-BPM TikTok songs; 100% hard cuts):
+    account2_fast_v1  Fast-In/Out Multi-Angle (1.5x, alternating 1.00<->1.14 quintic fast-in/out + settle closing, hard cuts)
+    account2_fast_v2  Zero-Box Beat-Bounce Blitz (1.5x, no box, peak-synced 1.00->1.22x drum-beat bounce into every cut, hard cuts)
+    account2_fast_v3  Velocity & Boomerang Remix (1.5x-2.4x, non-chronological wild cut, lighter 1.16x bounce, speed ramps, 4-part boomerang, 0.7-1.0s flash cuts)
+- Account 3 (Normal pacing, 1.0x, all-rounder for any TikTok song; 100% hard cuts):
+    account3_normal_v1  Classic Unboxing-to-Demo (1.0x, selective 10% linear zooms on static/hero shots only, hard cuts)
+    account3_normal_v2  Product-First Demo (1.0x, no box, selective 1.00<->1.08 cosine zooms on static/hero shots only, hard cuts)
+    account3_normal_v3  Curated Top-Angles Cut (1.0x, tighter cuts, selective 1.10->1.00 ease-out settle on static/hero shots only, hard cuts)
+
+Speed is strictly enforced to >= 1.0x across all modes to prevent 30 fps frame-duplication stutter.
+All 9 account style presets output 100% muted stereo AAC audio (for adding TikTok songs in-app).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+
+
+FORBIDDEN_TRANSITIONS = {
+    "dissolve",
+    "pixelize",
+    "slideleft",
+    "slideright",
+    "slideup",
+    "slidedown",
+    "smoothleft",
+    "smoothright",
+    "smoothup",
+    "smoothdown",
+}
+DEFAULT_FAST_SPEED = 1.5
+DEFAULT_FAST_ZOOM_MAX = 1.14
+DEFAULT_XFADE_DURATION = 0.18
+
+STYLE_PRESETS: dict[str, dict] = {
+    "account1_slow_v1": {
+        "account": "1",
+        "label": "Slow Unboxing Ritual",
+        "pace": "slow",
+        "speed": 1.0,
+        "audio_mode": "mute",
+        "transitions": "fade",
+        "xfade_dur": 0.30,
+        "intro_outro_fade": 0.30,
+        "zoom_mode": "none",
+    },
+    "account1_slow_v2": {
+        "account": "1",
+        "label": "Aesthetic Lifestyle Mood",
+        "pace": "slow",
+        "speed": 1.0,
+        "audio_mode": "mute",
+        "transitions": "fade",
+        "xfade_dur": 0.30,
+        "intro_outro_fade": 0.30,
+        "zoom_mode": "breathing",
+    },
+    "account1_slow_v3": {
+        "account": "1",
+        "label": "Close-Up Detail Study",
+        "pace": "slow",
+        "speed": 1.0,
+        "audio_mode": "mute",
+        "transitions": "none",
+        "xfade_dur": 0.0,
+        "intro_outro_fade": 0.0,
+        "zoom_mode": "pull_out_reveal",
+    },
+    "account2_fast_v1": {
+        "account": "2",
+        "label": "Fast-In/Out Multi-Angle",
+        "pace": "fast",
+        "speed": 1.5,
+        "audio_mode": "mute",
+        "transitions": "none",
+        "xfade_dur": 0.0,
+        "intro_outro_fade": 0.0,
+        "zoom_mode": "fast_in_out_alt",
+    },
+    "account2_fast_v2": {
+        "account": "2",
+        "label": "Zero-Box Beat-Bounce Blitz",
+        "pace": "fast",
+        "speed": 1.5,
+        "audio_mode": "mute",
+        "transitions": "none",
+        "xfade_dur": 0.0,
+        "intro_outro_fade": 0.0,
+        "zoom_mode": "beat_bounce",
+    },
+    "account2_fast_v3": {
+        "account": "2",
+        "label": "Velocity & Boomerang Remix",
+        "pace": "fast",
+        "speed": 1.5,
+        "audio_mode": "mute",
+        "transitions": "none",
+        "xfade_dur": 0.0,
+        "intro_outro_fade": 0.0,
+        "zoom_mode": "velocity_remix",
+    },
+    "account3_normal_v1": {
+        "account": "3",
+        "label": "Classic Unboxing-to-Demo",
+        "pace": "normal",
+        "speed": 1.0,
+        "audio_mode": "mute",
+        "transitions": "none",
+        "xfade_dur": 0.0,
+        "intro_outro_fade": 0.0,
+        "zoom_mode": "selective_linear",
+    },
+    "account3_normal_v2": {
+        "account": "3",
+        "label": "Product-First Demo",
+        "pace": "normal",
+        "speed": 1.0,
+        "audio_mode": "mute",
+        "transitions": "none",
+        "xfade_dur": 0.0,
+        "intro_outro_fade": 0.0,
+        "zoom_mode": "selective_smooth",
+    },
+    "account3_normal_v3": {
+        "account": "3",
+        "label": "Curated Top-Angles Cut",
+        "pace": "normal",
+        "speed": 1.0,
+        "audio_mode": "mute",
+        "transitions": "none",
+        "xfade_dur": 0.0,
+        "intro_outro_fade": 0.0,
+        "zoom_mode": "selective_settle",
+    },
+}
+
+
+def _find_binary(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    if name == "ffmpeg":
+        try:
+            import imageio_ffmpeg
+
+            return imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:
+            pass
+    raise FileNotFoundError(f"Required executable '{name}' was not found on PATH.")
+
+
+def probe_stream_info(path: Path) -> dict:
+    ffprobe = _find_binary("ffprobe")
+    raw = subprocess.check_output(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration,size",
+            "-show_entries",
+            "stream=codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,duration",
+            "-of",
+            "json",
+            str(path),
+        ],
+        text=True,
+    )
+    data = json.loads(raw)
+    streams = data.get("streams", [])
+    v_stream = next((s for s in streams if s.get("codec_type") == "video"), {})
+    a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    dur = float(v_stream.get("duration") or data.get("format", {}).get("duration") or 0.0)
+    return {
+        "duration_sec": dur,
+        "has_audio": a_stream is not None,
+        "width": int(v_stream.get("width") or 0),
+        "height": int(v_stream.get("height") or 0),
+        "r_frame_rate": v_stream.get("r_frame_rate"),
+        "avg_frame_rate": v_stream.get("avg_frame_rate"),
+    }
+
+
+def build_zoom_expression(
+    zoom_start: float,
+    zoom_end: float,
+    frames: int,
+    curve: str = "linear",
+) -> str:
+    """Build a safe FFmpeg zoompan expression (no negative pow() bases)."""
+    n_frames = max(1, int(frames))
+    p = f"min(1,on/{n_frames})"
+    amp = max(0.08, abs(zoom_end - zoom_start))
+
+    if curve == "bounce_open":
+        # Clip 1: immediate punch-in (0..0.20) -> rebound (0.20..0.78) -> final bounce surge to peak at cut (0.78..1.0)
+        q1 = f"(1-{p}/0.20)"
+        q2 = f"(1-({p}-0.20)/0.58)"
+        t3 = f"(({p}-0.78)/0.22)"
+        return (
+            f"max(1.0,if(lt({p},0.20),1+{amp:.4f}*(1-{q1}*{q1}),"
+            f"if(lt({p},0.78),1+{amp:.4f}*{q2}*{q2},"
+            f"1+{amp:.4f}*{t3}*{t3})))"
+        )
+    if curve == "bounce_close":
+        # Final clip: catches previous clip's peak bounce at p=0 and settles smoothly to 1.0x
+        q = f"(1-{p})"
+        return f"max(1.0,1+{amp:.4f}*{q}*{q}*{q})"
+    if curve == "bounce_in_out":
+        # Catches peak at cut (0..0.32 rebound) -> crisp hold (0.32..0.76) -> final bounce surge to peak at cut (0.76..1.0)
+        q1 = f"(1-{p}/0.32)"
+        t3 = f"(({p}-0.76)/0.24)"
+        return (
+            f"max(1.0,if(lt({p},0.32),1+{amp:.4f}*{q1}*{q1},"
+            f"if(lt({p},0.76),1.0,"
+            f"1+{amp:.4f}*{t3}*{t3})))"
+        )
+    if curve == "double_pump":
+        # Catches peak (0..0.24) -> boom 1 (0.24..0.50) -> boom 2 (0.50..0.76) -> final bounce surge to peak at cut (0.76..1.0)
+        q1 = f"(1-{p}/0.24)"
+        t4 = f"(({p}-0.76)/0.24)"
+        return (
+            f"max(1.0,if(lt({p},0.24),1+{amp:.4f}*{q1}*{q1},"
+            f"if(lt({p},0.50),1+{amp:.4f}*sin(PI*({p}-0.24)/0.26),"
+            f"if(lt({p},0.76),1+{0.90*amp:.4f}*sin(PI*({p}-0.50)/0.26),"
+            f"1+{amp:.4f}*{t4}*{t4}))))"
+        )
+    if curve == "drum_fast_slow":
+        # "CATCH-boom - boom - boom - boooooom -> FINAL BOOM on cut!"
+        q1 = f"(1-{p}/0.14)"
+        q4 = f"(1-({p}-0.40)/0.44)"
+        t5 = f"(({p}-0.84)/0.16)"
+        return (
+            f"max(1.0,if(lt({p},0.14),1+{amp:.4f}*{q1}*{q1},"
+            f"if(lt({p},0.28),1+{0.85*amp:.4f}*sin(PI*({p}-0.14)/0.14),"
+            f"if(lt({p},0.40),1+{amp:.4f}*(({p}-0.28)/0.12),"
+            f"if(lt({p},0.84),1+{amp:.4f}*{q4}*{q4},"
+            f"1+{amp:.4f}*{t5}*{t5})))))"
+        )
+    if curve == "drum_slow_fast":
+        # "CATCH-boooooom - boom - boom -> FINAL BOOM right on the cut!"
+        q1 = f"(1-{p}/0.50)"
+        t4 = f"(({p}-0.82)/0.18)"
+        return (
+            f"max(1.0,if(lt({p},0.50),1+{amp:.4f}*{q1}*{q1},"
+            f"if(lt({p},0.66),1+{0.85*amp:.4f}*sin(PI*({p}-0.50)/0.16),"
+            f"if(lt({p},0.82),1+{0.92*amp:.4f}*sin(PI*({p}-0.66)/0.16),"
+            f"1+{amp:.4f}*{t4}*{t4}))))"
+        )
+
+    if curve == "velocity_boomerang":
+        # Lighter bounce synced to 4-part boomerang: catch peak (ease-down) -> fwd surge -> reverse rebound -> fwd surge to cut
+        q1 = f"(1-{p}/0.44)"
+        t2 = f"(({p}-0.44)/0.19)"
+        q3 = f"(1-({p}-0.63)/0.19)"
+        t4 = f"(({p}-0.82)/0.18)"
+        return (
+            f"max(1.0,if(lt({p},0.44),1+{amp:.4f}*{q1}*{q1},"
+            f"if(lt({p},0.63),1+{0.88*amp:.4f}*{t2}*{t2},"
+            f"if(lt({p},0.82),1+{0.88*amp:.4f}*{q3}*{q3},"
+            f"1+{amp:.4f}*{t4}*{t4}))))"
+        )
+    if curve == "velocity_ramp_up":
+        # Lighter mild breath -> ease-in final bounce surge right into cut (synced to 1.0x -> 2.78x speed ramp)
+        t2 = f"(({p}-0.66)/0.34)"
+        return (
+            f"max(1.0,if(lt({p},0.66),1+{0.40*amp:.4f}*sin(PI*{p}/0.66),"
+            f"1+{amp:.4f}*{t2}*{t2}))"
+        )
+    if curve == "velocity_flash_catch":
+        # Ultra-fast flash clip: catches peak and snaps cleanly out with minimal bounce
+        q1 = f"(1-{p})"
+        return f"max(1.0,1+{amp:.4f}*{q1}*{q1})"
+    if curve == "velocity_flash_bounce":
+        # Ultra-fast 1-bounce flash: catches peak -> quick rebound -> snaps right back into cut
+        q1 = f"(1-{p}/0.50)"
+        t2 = f"(({p}-0.50)/0.50)"
+        return (
+            f"max(1.0,if(lt({p},0.50),1+{amp:.4f}*{q1}*{q1},"
+            f"1+{amp:.4f}*{t2}*{t2}))"
+        )
+
+    if curve == "fast_in_out":
+        # Quintic ease-out-in: fast zoom punch on entry, steady readable middle, fast punch out into the hard cut
+        u = f"(2*{p}-1)"
+        ease = f"(0.5+0.5*{u}*{u}*{u}*{u}*{u})"
+    elif curve == "fast_in_settle":
+        # Cubic ease-out: fast punch on entry, smooth steady settle
+        q = f"(1-{p})"
+        ease = f"(1-{q}*{q}*{q})"
+    elif curve == "ease_in_out":
+        # Smooth cosine S-curve for calm cinematic drift
+        ease = f"(0.5-0.5*cos(PI*{p}))"
+    else:
+        ease = p
+    return f"max(1.0,{zoom_start:.4f}+({zoom_end:.4f}-{zoom_start:.4f})*{ease})"
+
+
+def _zoom_scale_suffix(
+    *,
+    frames: int,
+    zoom_start: float,
+    zoom_end: float,
+    curve: str,
+    width: int = 1080,
+    height: int = 1920,
+    fps: int = 30,
+) -> str:
+    has_zoom = abs(zoom_start - 1.0) > 1e-4 or abs(zoom_end - 1.0) > 1e-4
+    if has_zoom:
+        up_w = int(round(width * 1.5))
+        up_h = int(round(height * 1.5))
+        z_expr = build_zoom_expression(zoom_start, zoom_end, frames, curve=curve)
+        return (
+            f"fps={fps},"
+            f"scale={up_w}:{up_h}:force_original_aspect_ratio=decrease,"
+            f"pad={up_w}:{up_h}:(ow-iw)/2:(oh-ih)/2,"
+            f"zoompan=z='{z_expr}':d=1:"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps},"
+            f"setsar=1,format=yuv420p"
+        )
+    return (
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p"
+    )
+
+
+def build_video_filter(
+    *,
+    speed: float,
+    frames: int,
+    zoom_start: float,
+    zoom_end: float,
+    curve: str,
+    velocity_mode: str = "constant",
+    raw_dur: float = 2.0,
+    width: int = 1080,
+    height: int = 1920,
+    fps: int = 30,
+) -> str:
+    if speed < 1.0 - 1e-6:
+        raise ValueError(f"Playback speed must be >= 1.0 (got {speed}). Never slow below 1.0x on 30 fps footage.")
+
+    safe_raw = max(0.2, float(raw_dur))
+    if velocity_mode == "ramp_up":
+        # Smooth quadratic speed ramp from 1.0x -> 2.78x into the cut (total out_dur ~ 0.68 * raw_dur)
+        speed_prefix = f"setpts='(PTS-STARTPTS)*(1-(0.32/{safe_raw:.4f})*(PTS-STARTPTS)*TB)',"
+    elif velocity_mode == "ramp_down":
+        # Smooth quadratic speed ramp from 2.78x -> 1.0x normal speed (total out_dur ~ 0.68 * raw_dur)
+        speed_prefix = f"setpts='(PTS-STARTPTS)*(0.36+(0.32/{safe_raw:.4f})*(PTS-STARTPTS)*TB)',"
+    else:
+        speed_prefix = f"setpts=PTS/{speed:.4f}," if abs(speed - 1.0) > 1e-4 else ""
+
+    suffix = _zoom_scale_suffix(
+        frames=frames,
+        zoom_start=zoom_start,
+        zoom_end=zoom_end,
+        curve=curve,
+        width=width,
+        height=height,
+        fps=fps,
+    )
+    return f"{speed_prefix}{suffix}"
+
+
+def build_boomerang_filter_complex(
+    *,
+    raw_dur: float,
+    zoom_start: float,
+    zoom_end: float,
+    curve: str = "velocity_boomerang",
+    width: int = 1080,
+    height: int = 1920,
+    fps: int = 30,
+) -> tuple[str, float]:
+    """Build 4-part velocity boomerang: ease-down (2.6x->1.0x) -> fast fwd -> fast reverse -> fast fwd."""
+    safe_raw = max(1.2, float(raw_dur))
+    m = round(safe_raw * 0.44, 3)
+    span = round(min(0.85, max(0.35, safe_raw - m)), 3)
+    end_rev = round(min(safe_raw, m + span), 3)
+
+    d1 = 0.69 * m
+    d2 = span / 2.2
+    d3 = span / 2.2
+    d4 = (safe_raw - m) / 2.4
+    est_dur = d1 + d2 + d3 + d4
+    frames = max(12, int(round(est_dur * fps)))
+
+    suffix = _zoom_scale_suffix(
+        frames=frames,
+        zoom_start=zoom_start,
+        zoom_end=zoom_end,
+        curve=curve,
+        width=width,
+        height=height,
+        fps=fps,
+    )
+    fc = (
+        f"[0:v]fps={fps},setpts=PTS-STARTPTS,split=4[s1][s2][s3][s4];"
+        f"[s1]trim=0:{m:.3f},setpts='(PTS-STARTPTS)*(0.38+(0.31/{m:.3f})*(PTS-STARTPTS)*TB)',fps={fps}[p1];"
+        f"[s2]trim={m:.3f}:{end_rev:.3f},setpts=(PTS-STARTPTS)/2.2,fps={fps}[p2];"
+        f"[s3]trim={m:.3f}:{end_rev:.3f},setpts=PTS-STARTPTS,reverse,setpts=(PTS-STARTPTS)/2.2,fps={fps}[p3];"
+        f"[s4]trim={m:.3f}:{safe_raw:.3f},setpts=(PTS-STARTPTS)/2.4,fps={fps}[p4];"
+        f"[p1][p2][p3][p4]concat=n=4:v=1:a=0,fps={fps},setpts=PTS-STARTPTS,{suffix}[vout]"
+    )
+    return fc, est_dur
+
+
+def build_audio_filter(
+    *,
+    speed: float,
+    audio_mode: str,
+    out_duration: float,
+    edge_ramp: bool = True,
+) -> str:
+    if speed < 1.0 - 1e-6:
+        raise ValueError(f"Playback speed must be >= 1.0 (got {speed}).")
+    parts: list[str] = []
+    if abs(speed - 1.0) > 1e-4:
+        rem = speed
+        while rem > 2.0:
+            parts.append("atempo=2.0")
+            rem /= 2.0
+        parts.append(f"atempo={rem:.4f}")
+    if audio_mode == "clean":
+        parts.append("highpass=f=120,afftdn=nf=-25")
+    parts.append("aresample=48000")
+    if edge_ramp and out_duration > 0.05:
+        fade_out_st = max(0.0, out_duration - 0.015)
+        parts.append(f"afade=t=in:st=0:d=0.015,afade=t=out:st={fade_out_st:.3f}:d=0.015")
+    return ",".join(parts)
+
+
+def _validate_transition(raw_trans: str | None, clip_num: int) -> str | None:
+    if not raw_trans:
+        return None
+    t_norm = str(raw_trans).strip().lower()
+    if t_norm in FORBIDDEN_TRANSITIONS:
+        raise ValueError(
+            f"Forbidden transition '{raw_trans}' on clip {clip_num}. "
+            "Only clean hard cuts or sparing 'fade' transitions are allowed."
+        )
+    return "fade" if t_norm == "fade" else None
+
+
+def resolve_clip_settings(
+    clip: dict,
+    *,
+    index: int,
+    total: int,
+    pace: str = "normal",
+    style: str | None = None,
+    fast_speed: float = DEFAULT_FAST_SPEED,
+    fast_zoom_max: float = DEFAULT_FAST_ZOOM_MAX,
+) -> dict:
+    start_sec = float(clip["start_sec"])
+    end_sec = float(clip["end_sec"])
+    if end_sec <= start_sec:
+        raise ValueError(f"Clip {index + 1} has invalid bounds: start_sec={start_sec}, end_sec={end_sec}")
+
+    framing = clip.get("framing") or {}
+    is_last = index == total - 1
+    is_static = bool(clip.get("is_static", False))
+    shot_scale = str(clip.get("shot_scale") or "").strip().lower()
+    raw_trans = _validate_transition(clip.get("transition_out"), index + 1)
+    vmode = "constant"
+
+    if style is not None:
+        if style not in STYLE_PRESETS:
+            raise ValueError(f"Unknown style preset '{style}'. Valid presets: {', '.join(sorted(STYLE_PRESETS))}")
+        preset = STYLE_PRESETS[style]
+        speed = float(clip.get("speed") or preset["speed"])
+        zmode = preset["zoom_mode"]
+        transition_out = raw_trans if preset["transitions"] == "fade" else None
+
+        if zmode == "gentle_drift":
+            z0, z1 = (1.07, 1.00) if is_last else ((1.00, 1.07) if index % 2 == 0 else (1.07, 1.00))
+            curve = "ease_in_out"
+        elif zmode == "breathing":
+            z0, z1 = (1.00, 1.08) if index % 2 == 0 else (1.08, 1.00)
+            curve = "ease_in_out"
+        elif zmode == "pull_out_reveal":
+            z0, z1 = (1.00, 1.08) if is_last else (1.10, 1.00)
+            curve = "ease_in_out"
+        elif zmode == "fast_in_out_alt":
+            if is_last:
+                z0, z1, curve = fast_zoom_max, 1.0, "fast_in_settle"
+            elif index % 2 == 0:
+                z0, z1, curve = 1.0, fast_zoom_max, "fast_in_out"
+            else:
+                z0, z1, curve = fast_zoom_max, 1.0, "fast_in_out"
+        elif zmode == "beat_bounce":
+            beat_cycle = ("drum_fast_slow", "double_pump", "drum_slow_fast", "bounce_in_out")
+            all_valid = beat_cycle + ("bounce_open", "bounce_close")
+            override = str(clip.get("zoom_curve") or "").strip().lower()
+            z0, z1 = 1.0, 1.22
+            if override in all_valid:
+                curve = override
+            elif index == 0:
+                curve = "bounce_open"
+            elif is_last:
+                curve = "bounce_close"
+            else:
+                curve = beat_cycle[(index - 1) % len(beat_cycle)]
+        elif zmode == "fast_punch_in":
+            if is_last:
+                z0, z1, curve = fast_zoom_max, 1.0, "fast_in_settle"
+            else:
+                z0, z1, curve = 1.0, 1.12, "fast_in_out"
+        elif zmode == "velocity_remix":
+            # Wild fast-paced remix: lighter bounce (1.14-1.16x), no-bounce flashes, speed-ramps, & boomerang reverses
+            v_cycle = ("ramp_up", "ramp_down_boomerang", "flash_clean", "flash_bounce")
+            req_vmode = str(clip.get("velocity_mode") or "").strip().lower()
+            if req_vmode in ("ramp_up", "ramp_down", "ramp_down_boomerang", "flash_clean", "flash_catch", "flash_bounce"):
+                vmode = req_vmode
+            elif is_last:
+                vmode = "ramp_down"
+            elif index == 0:
+                vmode = "ramp_up"
+            else:
+                vmode = v_cycle[index % len(v_cycle)]
+
+            if vmode == "ramp_up":
+                speed, z0, z1, curve = 1.5, 1.0, 1.16, "velocity_ramp_up"
+            elif vmode == "ramp_down_boomerang":
+                speed, z0, z1, curve = 1.5, 1.0, 1.16, "velocity_boomerang"
+            elif vmode == "ramp_down":
+                speed, z0, z1, curve = 1.5, 1.0, 1.16, "bounce_close"
+            elif vmode == "flash_bounce":
+                speed, z0, z1, curve = float(clip.get("speed") or 2.2), 1.0, 1.16, "velocity_flash_bounce"
+            elif vmode == "flash_catch":
+                speed, z0, z1, curve = float(clip.get("speed") or 2.2), 1.0, 1.16, "velocity_flash_catch"
+            else:  # flash_clean (zero bounce, razor-fast cut!)
+                speed, z0, z1, curve = float(clip.get("speed") or 2.2), 1.0, 1.0, "linear"
+        elif zmode == "scale_bounce":
+            if is_last:
+                z0, z1, curve = fast_zoom_max, 1.0, "fast_in_settle"
+            elif shot_scale in ("close-up", "macro", "detail"):
+                z0, z1, curve = 1.12, 1.0, "fast_in_out"
+            elif shot_scale in ("wide", "medium"):
+                z0, z1, curve = 1.0, fast_zoom_max, "fast_in_out"
+            else:
+                z0, z1, curve = ((1.0, fast_zoom_max) if index % 2 == 0 else (1.12, 1.0)) + ("fast_in_out",)
+            vmode = "constant"
+        elif zmode == "selective_linear":
+            if is_static or is_last:
+                z0, z1 = (1.0, 1.10) if index % 2 == 0 else (1.10, 1.0)
+            else:
+                z0, z1 = 1.0, 1.0
+            curve = "linear"
+            vmode = "constant"
+        elif zmode == "selective_smooth":
+            if is_static or is_last:
+                z0, z1 = (1.0, 1.08) if index % 2 == 0 else (1.08, 1.0)
+            else:
+                z0, z1 = 1.0, 1.0
+            curve = "ease_in_out"
+            vmode = "constant"
+        elif zmode == "selective_settle":
+            if is_static or is_last:
+                z0, z1, curve = 1.10, 1.0, "fast_in_settle"
+            else:
+                z0, z1, curve = 1.0, 1.0, "linear"
+            vmode = "constant"
+        else:
+            z0, z1, curve = 1.0, 1.0, "linear"
+            vmode = "constant"
+    elif pace == "fast":
+        speed = float(clip.get("speed") or fast_speed)
+        if is_last:
+            z0, z1, curve = fast_zoom_max, 1.0, "fast_in_settle"
+        elif index % 2 == 0:
+            z0, z1, curve = 1.0, fast_zoom_max, "fast_in_out"
+        else:
+            z0, z1, curve = fast_zoom_max, 1.0, "fast_in_out"
+        transition_out = None
+        vmode = "constant"
+    else:
+        speed = float(clip.get("speed") or 1.0)
+        z0 = float(framing.get("zoom", 1.0))
+        z1 = float(framing.get("zoom_end", z0))
+        curve = str(framing.get("zoom_curve") or "linear")
+        transition_out = raw_trans
+        vmode = str(clip.get("velocity_mode") or "constant")
+
+    if speed < 1.0 - 1e-6:
+        raise ValueError(f"Clip {index + 1} speed {speed} is below 1.0x. Speed must always be >= 1.0.")
+
+    return {
+        "video_id": clip.get("video_id", "video_1"),
+        "source_path": clip.get("source_path"),
+        "start_sec": start_sec,
+        "end_sec": end_sec,
+        "reason": clip.get("reason") or "",
+        "speed": speed,
+        "velocity_mode": vmode,
+        "zoom_start": z0,
+        "zoom_end": z1,
+        "zoom_curve": curve,
+        "transition_out": transition_out,
+    }
+
+
+def _load_source_map(plan: dict, analysis_path: Path | None) -> dict[str, Path]:
+    mapping: dict[str, Path] = {}
+    if analysis_path and analysis_path.is_file():
+        analysis = json.loads(analysis_path.read_text(encoding="utf-8"))
+        for v in analysis.get("videos", []):
+            vid = v.get("video_id")
+            sp = v.get("source_path")
+            if vid and sp:
+                mapping[vid] = Path(sp)
+    for k, v in (plan.get("sources") or {}).items():
+        mapping[k] = Path(v)
+    return mapping
+
+
+def render_plan(
+    *,
+    plan_path: Path,
+    output_path: Path,
+    pace: str = "normal",
+    style: str | None = None,
+    analysis_path: Path | None = None,
+    audio_mode: str = "mute",
+    transitions: str | None = None,
+    work_dir: Path | None = None,
+    screenshots_dir: Path | None = None,
+    final_analysis_path: Path | None = None,
+    fast_speed: float = DEFAULT_FAST_SPEED,
+    fast_zoom_max: float = DEFAULT_FAST_ZOOM_MAX,
+    fps: int = 30,
+    overwrite: bool = False,
+) -> dict:
+    preset = STYLE_PRESETS[style] if style else None
+    eff_pace = preset["pace"] if preset else pace
+    eff_audio = audio_mode if audio_mode else (preset["audio_mode"] if preset else "mute")
+    eff_transitions = transitions if transitions is not None else (preset["transitions"] if preset else "none")
+    xfade_dur = preset["xfade_dur"] if preset else DEFAULT_XFADE_DURATION
+    intro_outro_fade = preset["intro_outro_fade"] if preset else 0.0
+
+    if eff_audio not in ("mute", "clean", "original"):
+        raise ValueError(f"Unsupported audio_mode '{eff_audio}'; expected 'mute', 'clean', or 'original'.")
+    if eff_transitions not in ("none", "fade"):
+        raise ValueError(f"Unsupported transitions '{eff_transitions}'; expected 'none' or 'fade'.")
+    if output_path.exists() and not overwrite:
+        raise FileExistsError(f"Output file already exists: {output_path}. Pass --overwrite to replace it.")
+
+    ffmpeg = _find_binary("ffmpeg")
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    clips_raw = plan.get("clips") or []
+    if not clips_raw:
+        raise ValueError(f"Plan {plan_path} has no clips.")
+
+    source_map = _load_source_map(plan, analysis_path)
+    wdir = work_dir or (Path("temp") / f"render_{output_path.stem}")
+    wdir.mkdir(parents=True, exist_ok=True)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    audio_present_cache: dict[Path, bool] = {}
+    resolved_clips: list[dict] = []
+    clip_paths: list[Path] = []
+    clip_durs: list[float] = []
+
+    use_fades = eff_pace != "fast" and eff_transitions == "fade"
+
+    for idx, raw_clip in enumerate(clips_raw):
+        cfg = resolve_clip_settings(
+            raw_clip,
+            index=idx,
+            total=len(clips_raw),
+            pace=eff_pace,
+            style=style,
+            fast_speed=fast_speed,
+            fast_zoom_max=fast_zoom_max,
+        )
+        src_path = Path(cfg["source_path"]) if cfg["source_path"] else source_map.get(cfg["video_id"])
+        if not src_path or not src_path.is_file():
+            raise FileNotFoundError(
+                f"Source video for clip {idx + 1} (video_id={cfg['video_id']}) not found: {src_path}"
+            )
+        if src_path not in audio_present_cache:
+            audio_present_cache[src_path] = probe_stream_info(src_path)["has_audio"]
+
+        raw_dur = round(cfg["end_sec"] - cfg["start_sec"], 3)
+        vmode = cfg.get("velocity_mode", "constant")
+        clip_out = wdir / f"clip_{idx + 1:04d}.mp4"
+        has_src_audio = audio_present_cache[src_path] and eff_audio != "mute" and vmode == "constant"
+
+        if vmode == "ramp_down_boomerang":
+            fc, out_dur = build_boomerang_filter_complex(
+                raw_dur=raw_dur,
+                zoom_start=cfg["zoom_start"],
+                zoom_end=cfg["zoom_end"],
+                curve=cfg["zoom_curve"],
+                fps=fps,
+            )
+            cmd = [
+                ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                "-ss", f"{cfg['start_sec']:.3f}", "-t", f"{raw_dur:.3f}", "-i", str(src_path),
+                "-f", "lavfi", "-t", f"{out_dur + 0.8:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
+                "-filter_complex", fc,
+                "-map", "[vout]", "-map", "1:a:0",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+                "-shortest",
+                str(clip_out),
+            ]
+        else:
+            if vmode in ("ramp_up", "ramp_down"):
+                out_dur = 0.68 * raw_dur
+            else:
+                out_dur = raw_dur / cfg["speed"]
+            frames = max(1, int(round(out_dur * fps)))
+            vf = build_video_filter(
+                speed=cfg["speed"],
+                frames=frames,
+                zoom_start=cfg["zoom_start"],
+                zoom_end=cfg["zoom_end"],
+                curve=cfg["zoom_curve"],
+                velocity_mode=vmode,
+                raw_dur=raw_dur,
+                fps=fps,
+            )
+
+            if has_src_audio:
+                af = build_audio_filter(
+                    speed=cfg["speed"],
+                    audio_mode=eff_audio,
+                    out_duration=out_dur,
+                    edge_ramp=not use_fades,
+                )
+                cmd = [
+                    ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", f"{cfg['start_sec']:.3f}", "-t", f"{raw_dur:.3f}", "-i", str(src_path),
+                    "-map", "0:v:0", "-map", "0:a:0",
+                    "-vf", vf, "-af", af,
+                    "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                    "-shortest",
+                    str(clip_out),
+                ]
+            else:
+                # 100% muted silent stereo AAC track so TikTok accepts the MP4 with zero mic audio
+                cmd = [
+                    ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", f"{cfg['start_sec']:.3f}", "-t", f"{raw_dur:.3f}", "-i", str(src_path),
+                    "-f", "lavfi", "-t", f"{out_dur + 0.8:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
+                    "-map", "0:v:0", "-map", "1:a:0",
+                    "-vf", vf,
+                    "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+                    "-shortest",
+                    str(clip_out),
+                ]
+
+        subprocess.run(cmd, check=True)
+        actual_dur = probe_stream_info(clip_out)["duration_sec"]
+        cfg["source_path"] = str(src_path)
+        cfg["rendered_dur"] = actual_dur
+        resolved_clips.append(cfg)
+        clip_paths.append(clip_out)
+        clip_durs.append(actual_dur)
+
+    has_any_fade = use_fades and (
+        any(c["transition_out"] == "fade" for c in resolved_clips[:-1]) or intro_outro_fade > 0.0
+    )
+    scene_records: list[dict] = []
+
+    if not has_any_fade:
+        concat_txt = wdir / "clips.txt"
+        concat_txt.write_text(
+            "\n".join(f"file '{p.resolve()}'" for p in clip_paths) + "\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "concat", "-safe", "0", "-i", str(concat_txt),
+                "-vf", f"fps={fps},format=yuv420p",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "19",
+                "-c:a", "copy",
+                "-movflags", "+faststart",
+                str(output_path),
+            ],
+            check=True,
+        )
+        t_out = 0.0
+        for idx, cfg in enumerate(resolved_clips):
+            d = clip_durs[idx]
+            scene_records.append(
+                {
+                    "scene_index": idx + 1,
+                    "video_id": cfg["video_id"],
+                    "source_path": cfg["source_path"],
+                    "source_start_sec": cfg["start_sec"],
+                    "source_end_sec": cfg["end_sec"],
+                    "speed": cfg["speed"],
+                    "output_start_sec": round(t_out, 3),
+                    "output_end_sec": round(t_out + d, 3),
+                    "observed_action": cfg["reason"],
+                    "zoom": [cfg["zoom_start"], cfg["zoom_end"]],
+                    "zoom_curve": cfg["zoom_curve"],
+                    "transition_out": "hard_cut",
+                }
+            )
+            t_out += d
+    else:
+        inputs: list[str] = []
+        for cp in clip_paths:
+            inputs.extend(["-i", str(cp)])
+        fparts: list[str] = []
+        for i in range(len(clip_paths)):
+            fparts.append(f"[{i}:v]fps={fps},settb=1/15360,setpts=PTS-STARTPTS[v{i}];")
+            fparts.append(f"[{i}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{i}];")
+
+        cur_v = "v0"
+        cur_a = "a0"
+        running_dur = clip_durs[0]
+        scene_records.append(
+            {
+                "scene_index": 1,
+                "video_id": resolved_clips[0]["video_id"],
+                "source_path": resolved_clips[0]["source_path"],
+                "source_start_sec": resolved_clips[0]["start_sec"],
+                "source_end_sec": resolved_clips[0]["end_sec"],
+                "speed": resolved_clips[0]["speed"],
+                "output_start_sec": 0.0,
+                "output_end_sec": round(clip_durs[0], 3),
+                "observed_action": resolved_clips[0]["reason"],
+                "zoom": [resolved_clips[0]["zoom_start"], resolved_clips[0]["zoom_end"]],
+                "zoom_curve": resolved_clips[0]["zoom_curve"],
+                "transition_out": resolved_clips[0]["transition_out"] or "hard_cut",
+            }
+        )
+        for i in range(1, len(clip_paths)):
+            prev_trans = resolved_clips[i - 1]["transition_out"]
+            nv = f"vx{i}"
+            na = f"ax{i}"
+            if prev_trans == "fade" and xfade_dur > 0.0:
+                offset = max(0.0, running_dur - xfade_dur)
+                fparts.append(
+                    f"[{cur_v}][v{i}]xfade=transition=fade:duration={xfade_dur}:offset={offset:.4f}[{nv}];"
+                )
+                fparts.append(
+                    f"[{cur_a}][a{i}]acrossfade=d={xfade_dur}:c1=tri:c2=tri[{na}];"
+                )
+                out_start = offset
+                running_dur = offset + clip_durs[i]
+            else:
+                fparts.append(f"[{cur_v}][v{i}]concat=n=2:v=1:a=0,fps={fps},settb=1/15360,setpts=PTS-STARTPTS[{nv}];")
+                fparts.append(f"[{cur_a}][a{i}]concat=n=2:v=0:a=1,asetpts=PTS-STARTPTS[{na}];")
+                out_start = running_dur
+                running_dur += clip_durs[i]
+            cur_v, cur_a = nv, na
+            scene_records.append(
+                {
+                    "scene_index": i + 1,
+                    "video_id": resolved_clips[i]["video_id"],
+                    "source_path": resolved_clips[i]["source_path"],
+                    "source_start_sec": resolved_clips[i]["start_sec"],
+                    "source_end_sec": resolved_clips[i]["end_sec"],
+                    "speed": resolved_clips[i]["speed"],
+                    "output_start_sec": round(out_start, 3),
+                    "output_end_sec": round(out_start + clip_durs[i], 3),
+                    "observed_action": resolved_clips[i]["reason"],
+                    "zoom": [resolved_clips[i]["zoom_start"], resolved_clips[i]["zoom_end"]],
+                    "zoom_curve": resolved_clips[i]["zoom_curve"],
+                    "transition_out": resolved_clips[i]["transition_out"] or "hard_cut",
+                }
+            )
+        if intro_outro_fade > 0.0:
+            fade_out_st = max(0.0, running_dur - intro_outro_fade)
+            fparts.append(
+                f"[{cur_v}]fade=t=in:st=0:d={intro_outro_fade},fade=t=out:st={fade_out_st:.4f}:d={intro_outro_fade},fps={fps},format=yuv420p[vout];"
+            )
+        else:
+            fparts.append(f"[{cur_v}]fps={fps},format=yuv420p[vout];")
+        fparts.append(f"[{cur_a}]anull[aout]")
+        subprocess.run(
+            [
+                ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                *inputs,
+                "-filter_complex", "".join(fparts),
+                "-map", "[vout]", "-map", "[aout]",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+                "-movflags", "+faststart",
+                str(output_path),
+            ],
+            check=True,
+        )
+
+    final_info = probe_stream_info(output_path)
+    final_dur = final_info["duration_sec"]
+    size_mb = round(output_path.stat().st_size / (1024 * 1024), 2)
+
+    if screenshots_dir is not None:
+        screenshots_dir.mkdir(parents=True, exist_ok=True)
+        for rec in scene_records:
+            t_cap = min(max(0.0, final_dur - 0.1), rec["output_start_sec"] + 0.35)
+            img_path = screenshots_dir / f"scene_{rec['scene_index']:02d}.jpg"
+            subprocess.run(
+                [
+                    ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", f"{t_cap:.3f}", "-i", str(output_path), "-vframes", "1",
+                    "-q:v", "2", str(img_path),
+                ],
+                check=True,
+            )
+            rec["screenshot"] = str(img_path)
+
+    result = {
+        "style": style,
+        "style_label": preset["label"] if preset else None,
+        "pace": eff_pace,
+        "output_video": str(output_path),
+        "duration_sec": round(final_dur, 3),
+        "size_mb": size_mb,
+        "resolution": f"{final_info['width']}x{final_info['height']}",
+        "r_frame_rate": final_info["r_frame_rate"],
+        "avg_frame_rate": final_info["avg_frame_rate"],
+        "audio_mode": eff_audio,
+        "transitions": "none (clean hard cuts only)" if not has_any_fade else f"sparing {xfade_dur}s fade on major shifts",
+        "scenes": scene_records,
+    }
+    if final_analysis_path is not None:
+        final_analysis_path.parent.mkdir(parents=True, exist_ok=True)
+        final_analysis_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Render a product video edit plan using a signature account style preset or pace mode (speed >= 1.0x)."
+    )
+    parser.add_argument("plan", type=Path, help="Path to edit plan JSON")
+    parser.add_argument("--output", required=True, type=Path, help="Output MP4 path")
+    parser.add_argument("--analysis", type=Path, default=None, help="Optional scene-analysis.json to resolve video_id -> source_path")
+    parser.add_argument("--style", choices=sorted(STYLE_PRESETS.keys()), default=None, help="Account style preset")
+    parser.add_argument("--pace", choices=("normal", "fast", "both"), default="normal", help="Pace mode when --style is not set")
+    parser.add_argument("--audio", choices=("mute", "clean", "original"), default="mute", help="Audio mode (default: mute)")
+    parser.add_argument("--transitions", choices=("none", "fade"), default=None, help="Override transitions (ignored for fast styles)")
+    parser.add_argument("--fast-speed", type=float, default=DEFAULT_FAST_SPEED, help="Speed multiplier for fast mode (must be >= 1.0)")
+    parser.add_argument("--fast-zoom", type=float, default=DEFAULT_FAST_ZOOM_MAX, help="Peak zoom factor for fast-in/out easing")
+    parser.add_argument("--screenshots-dir", type=Path, default=None, help="Directory for per-scene screenshots")
+    parser.add_argument("--final-analysis", type=Path, default=None, help="Output path for final-video-analysis.json")
+    parser.add_argument("--overwrite", action="store_true", help="Overwrite existing output files")
+    args = parser.parse_args(argv)
+
+    if args.style:
+        res = render_plan(
+            plan_path=args.plan,
+            output_path=args.output,
+            style=args.style,
+            analysis_path=args.analysis,
+            audio_mode=args.audio,
+            transitions=args.transitions,
+            screenshots_dir=args.screenshots_dir,
+            final_analysis_path=args.final_analysis,
+            fast_speed=args.fast_speed,
+            fast_zoom_max=args.fast_zoom,
+            overwrite=args.overwrite,
+        )
+        print(json.dumps(res, indent=2))
+        return 0
+
+    modes = ["normal", "fast"] if args.pace == "both" else [args.pace]
+    results = []
+    for mode in modes:
+        if args.pace == "both" and mode == "fast":
+            out_mp4 = args.output.with_name(f"{args.output.stem}_fast{args.output.suffix}")
+            sdir = args.screenshots_dir.with_name(f"{args.screenshots_dir.name}_fast") if args.screenshots_dir else None
+            fa = args.final_analysis.with_name(f"{args.final_analysis.stem}_fast{args.final_analysis.suffix}") if args.final_analysis else None
+        else:
+            out_mp4 = args.output
+            sdir = args.screenshots_dir
+            fa = args.final_analysis
+        res = render_plan(
+            plan_path=args.plan,
+            output_path=out_mp4,
+            pace=mode,
+            analysis_path=args.analysis,
+            audio_mode=args.audio,
+            transitions="none" if mode == "fast" else (args.transitions or "none"),
+            screenshots_dir=sdir,
+            final_analysis_path=fa,
+            fast_speed=args.fast_speed,
+            fast_zoom_max=args.fast_zoom,
+            overwrite=args.overwrite,
+        )
+        results.append(res)
+
+    print(json.dumps(results[0] if len(results) == 1 else {"outputs": results}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,36 +1,43 @@
 ---
 name: video-scene-trimming
-description: Post-process Gemini scene-analysis.json by rechecking scenes, ensuring every clip is >= 1.0s visible (targeting ~1.5s on average and <= 3.0s by default, allowing >3s only when genuinely necessary), trimming the middle of long scenes to keep only their start and end when applicable, and deduplicating repeated actions across the video.
+description: Post-process Gemini scene-analysis.json by rechecking scenes, preserving all distinct angles with no clip cap, enforcing speed >= 1.0x and per-account duration rules (Account 1 slow <3.0s active / 3.0s still holds; Account 2 fast/velocity; Account 3 normal), trimming middle dead weight, and deduplicating true same-angle retakes.
 ---
 
-# Video Scene Recheck & >=1s / <=3s Trimming
+# Video Scene Recheck & Multi-Account Trimming
 
-Use this skill immediately after `video_analysis.py` returns `scene-analysis.json` and before sending the analysis/plan to `video-review-agent`.
+Use this skill immediately after `video_analysis.py` returns `scene-analysis.json` and before creating edit plans (or sending to `video-review-agent`).
 
 ## 1. Recheck Gemini analysis & strip setup
 
 1. Inspect `segments` and `kept_segments` in `scene-analysis.json`.
 2. Verify that blocked views, fails/bloopers (including incomplete/halfway takes, fumbles, or demos that don't clearly show the intended action), genuine wasted dead air (empty frame, waiting before starting an action, or 1–2s mid-action pauses where a hand awkwardly freezes holding a lid/part open still before closing), and accidental/clumsy setup segments are marked `keep: false` with the appropriate `discard_reason`.
-3. **Protect intentional showcase/B-roll angles:** Do **not** discard clean static product angle holds, smooth deliberate camera pans/tilts, or steady detail reveals as `setup` or `dead_air`. Keep them `keep: true` and trim them cleanly to snappy durations.
-4. **Eliminate lead-in, trailing, and transitional positioning inside kept clips:** For every kept scene, trim off any clumsy leading, trailing, or in-between hand movement that brings, lifts, rotates, or flips the product into frame—and never keep frames where the product is absent (e.g., an empty surface/coaster) or still being lowered into position. Adjust `start_sec` forward (cutting into the middle/settled portion when needed) so each clip opens **directly on the settled, properly framed product, angle, or action** (e.g., cut straight to the bottom view, then cut straight to the top view without showing the hand turning it in between; for closing/placement hero shots, start only after the product is already settled in place), and end cleanly once the view or action completes.
+3. **Protect intentional showcase/B-roll angles:** Do **not** discard clean static product angle holds, smooth deliberate camera pans/tilts, or steady detail reveals as `setup` or `dead_air`. Keep them `keep: true` and trim them cleanly.
+4. **Eliminate lead-in, trailing, and transitional positioning inside kept clips:** For every kept scene, trim off any clumsy leading, trailing, or in-between hand movement that brings, lifts, rotates, or flips the product into frame—and never keep frames where the product is absent (e.g., an empty surface/coaster) or still being lowered into position. Adjust `start_sec` forward so each clip opens **directly on the settled, properly framed product, angle, or action**, and end cleanly once the view or action completes.
 
-## 2. Deduplicate same-angle retakes (keep distinct angles & shot scales)
+## 2. Deduplicate same-angle retakes (NO clip cap — keep all distinct angles)
 
 1. Compare kept segments across **all** windows (not just adjacent segments).
-2. **Preserve multi-angle coverage:** Aim to cover as many distinct angles and shot scales as possible. Keep **distinct camera angles and shot scales** (`wide`, `medium`, `close-up detail`, `front`, `45°`, `side`, `back`, `top`, `bottom`) as separate usable shots (`keep: true`)—even when they showcase the same product or action—as long as the camera perspective, shot scale, or background meaningfully changes.
-3. **Only deduplicate same-angle retakes (~90%+ same background/framing):** Treat a shot as a minor angle shift or duplicate (`keep: false`, `discard_reason: "repetitive"`) **only** when the camera angle, framing, and background are **~90% or more the same** showing the same view or action. When true same-angle retakes appear, keep only the clearest, best-framed take (`keep: true`) and mark the redundant takes `keep: false` (`discard_reason: "repetitive"`).
+2. **NO clip cap:** Never artificially cap the number of clips on any account (especially Account 1). Cover **every** distinct usable camera angle, demonstration, and shot scale (`wide`, `medium`, `close-up detail`, `front`, `45°`, `side`, `back`, `top`, `bottom`) as separate usable shots (`keep: true`) as long as the camera perspective, shot scale, action, or background meaningfully changes.
+3. **Only deduplicate true same-angle retakes (~90%+ same background/framing):** Mark a shot `keep: false` (`discard_reason: "repetitive"`) **only** when the camera angle, framing, and background are **~90% or more the same** showing the same view or action. Keep only the cleanest, best-framed take.
 
-## 3. Keep EVERY clip `>= 1.0s` (target `~1.5–2.5s` average, `<= 3.0s` by default)
+## 3. Clip duration & pacing rules (Speed strictly >= 1.0x)
 
-1. **Minimum duration (`>= 1.0s`):** **Never** cut a kept clip shorter than `1.0` second (and when `0.15s` `xfade` transitions are enabled and used on a cut, keep the raw clip at least `1.3–1.5s` so the visible scene is never a sub-second glimpse). **Do not force a clip to `1.0s` if `1.0s` is too short**—every scene must have enough time to clearly show what is happening.
-2. **Default duration target:** Keep clips **tightly trimmed around `~1.5–2.5s` on average** and **`<= 3.0s` by default**, ending each scene cleanly once the action or product angle is clearly shown and makes sense.
-3. **When `> 3.0s` is allowed:** If `3.0s` is still too fast for an action to read clearly, allow `> 3.0s` whenever you judge that extra duration is genuinely good for clarity, completeness, or keeping viewer interest.
-4. **Keep rich multi-angle variety, drop only true filler & ~90%-same shifts:** Keep all clean distinct camera angles and shot scales (wide, medium, close-up detail, front, 45°, side, back, top, bottom) tightly trimmed to `~1.5–2.5s` so pacing stays snappy with rich visual variety; drop only genuine filler or minor angle shifts where the framing and background are **~90% or more the same**.
-5. For **all** kept scenes `>= 3.0s` (`end_sec - start_sec >= 3.0`) where the extra length is not genuinely necessary:
-   - If the action has a distinct **start** and **end** (e.g., opening and closing a lid, unscrewing and lifting off a lid, lifting and setting down), split the segment into:
-     - **Start beat** (`keep: true`, typically **`1.2–1.6s`** capturing the beginning of the action)
-     - **Middle beat** (`keep: false`, `discard_reason: "skippable"` / `"trimmed_middle"` — omitted from `kept_segments`)
-     - **End beat** (`keep: true`, typically **`1.2–1.6s`** capturing the completion of the action)
-   - Verify that the start and end beats belong to the **same physical component and take**, remain in strict chronological source order, and form a visually coherent join.
-   - If a `>= 3.0s` static/display scene has no distinct start/end transition (e.g., single-angle base view), trim it cleanly to **`1.5–2.8s`** (`<= 3.0s`) rather than splitting it. For the **ending**, keep **`1–3` clips (when available) showing a full, clear view of the product** at approximately **`2.0s` each**, and ensure the **very last (final) clip is `2.0–3.0` seconds (`2–3s`)** so the video ends cleanly.
-6. Refresh `kept_segments` to contain only the final `keep: true` segments in chronological order, preserving distinct camera angles/shot scales while removing true same-angle duplicates; total video duration should scale naturally with the number of usable scenes.
+1. **Speed floor (`>= 1.0x`):** Never slow down any clip below `1.0x`.
+2. **Minimum visible duration (`>= 1.0s`):** Keep every clip **`>= 1.0s` visible** (and `>= 1.4s` raw when `0.30s` section fades overlap a cut). *Exception:* in **Account 2 V3 (`account2_fast_v3` — Velocity & Boomerang Remix)**, designated `"flash_clean"` clips intentionally run ultra-fast (`0.7–1.0s` output at `2.2x–2.4x`) for rapid switching variety.
+3. **Default duration target (`~1.5–2.5s` avg, `<= 3.0s`):** End each scene cleanly once the action or product angle reads clearly.
+4. **Account 1 (Slow Pacing — `1.0x`) stillness rule:**
+   - Keep **active hand-motion clips strictly `< 3.0s`** (`~1.5–2.8s`).
+   - Allow **`3.0s` holds ONLY on still, shake-free, smooth natural shots** with minimal unnecessary movement (e.g., steady hero angles, calm lifestyle views, clean slow reveals). Never stretch a shaky or busy clip to `3.0s`.
+   - Do **not** drop usable angles or cap clip count; include all distinct clean angles so the slow-paced cut breathes naturally across the whole product story.
+5. **Account 2 (Fast Pacing — `1.5x–2.4x`) sizing:**
+   - For **V1 (`account2_fast_v1`)** and **V2 (`account2_fast_v2` Beat-Bounce Blitz)**: size raw source clips slightly wider where clean footage allows (`~2.1–2.9s` raw per clip, `~3.0–3.5s` raw for the closing shot) so every `1.5x` sped-up clip stays `>= 1.0s` visible (`~1.4–2.0s` avg).
+   - For **V3 (`account2_fast_v3` Velocity & Boomerang Remix)**: sequence clips **non-chronologically** with varied durations — `~1.7–2.2s` raw for `"flash_clean"` (`2.2x–2.4x` → `0.7–1.0s` output), `~2.4–3.2s` raw for `"ramp_up"` and `"ramp_down_boomerang"`, and `~2.6–3.2s` raw for the closing `"ramp_down"`.
+6. **Account 3 (Normal Pacing — `1.0x`) sizing:**
+   - Standard `~1.5–2.5s` avg (`<= 3.0s`), marking static/hero shots with `"is_static": true` and active hand/demo shots with `"is_static": false`.
+7. **Trimming the middle of long scenes (`>= 3.0s`):**
+   - For any kept action scene `>= 3.0s` where the extra length is not genuinely needed and the action has a distinct **start** and **end** (e.g., opening and closing a lid, unscrewing and lifting off), split into:
+     - **Start beat** (`keep: true`, `1.2–1.6s`)
+     - **Middle beat** (`keep: false`, `discard_reason: "trimmed_middle"`)
+     - **End beat** (`keep: true`, `1.2–1.6s`, same physical component/take, chronological order, hard cut join)
+   - If a `>= 3.0s` static/display scene has no distinct start/end transition, trim it cleanly to `1.5–2.8s` (or up to `3.0s` for still, shake-free Account 1 shots). For the **ending**, keep `1–3` full, clear closing product views (`~2.0s` each; final clip `2.0–3.0s`).
+8. Refresh `kept_segments` to contain only the final `keep: true` segments in chronological order; total video duration scales naturally with the number of usable distinct scenes.

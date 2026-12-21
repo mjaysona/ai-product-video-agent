@@ -1,6 +1,6 @@
 # AI Product Video Editing Agent
 
-Analyze raw product footage with the Gemini API, trim setup/fails/repetitions into a fast-paced 9:16 vertical highlight (`1080x1920`, `30 fps` H.264/AAC), optionally burn in per-word captions and run an independent review, and upload the finished video directly to TikTok as a draft.
+Analyze raw product footage with the Gemini API, trim setup/fails/repetitions into a multi-account suite of **9 muted 9:16 vertical product videos (`1080x1920`, exact `30 fps` CFR H.264/AAC)** ready for TikTok music overlay, optionally generate **9 matching `9:16` bokeh thumbnails**, and upload finished videos directly to TikTok as drafts with short, relatable one-liner captions.
 
 ---
 
@@ -14,14 +14,14 @@ Follow these steps after forking or cloning the repository:
 - Antigravity with access to this workspace
 
 Install Python dependencies:
-```powershell
+```bash
 python -m pip install -r requirements.txt
 ```
 
 ### 2. Create Your `.env` File
-Copy `.env.example` to `.env` (`.env` is gitignored — never commit API keys or tokens):
-```powershell
-Copy-Item .env.example .env
+Copy `.env.example` to `.env` (`.env` is gitignored — never commit API keys or tokens, and **never delete `.env`** once TikTok tokens/expiry timestamps are saved):
+```bash
+cp .env.example .env
 ```
 
 Set your **Gemini API key** in `.env`:
@@ -54,55 +54,85 @@ Skip this section if you only want local video editing/rendering. To upload draf
      https://www.tiktok.com/v2/auth/authorize/?client_key=YOUR_CLIENT_KEY&scope=user.info.basic,video.upload&response_type=code&redirect_uri=https://<your-username>.github.io/<your-repo>/&state=auth
      ```
    - Click **Continue** to authorize the app, then copy the `code=` query parameter from the redirect URL and exchange it into `.env` (saves `TIKTOK_ACCESS_TOKEN_1`, `TIKTOK_REFRESH_TOKEN_1`, `TIKTOK_TOKEN_EXPIRES_AT_1`, and `TIKTOK_DISPLAY_NAME_1`):
-     ```powershell
+     ```bash
      python tiktok_upload.py --exchange-code --code "YOUR_AUTH_CODE" --redirect-uri "https://<your-username>.github.io/<your-repo>/" --account 1
      ```
-   - Repeat with `--account 2` (etc.) for additional accounts, or update `DEFAULT_REDIRECT_URI` in [tiktok_upload.py](./tiktok_upload.py).
+   - Repeat with `--account 2`, `--account 3` (etc.) for additional accounts, or update `DEFAULT_REDIRECT_URI` in [tiktok_upload.py](./tiktok_upload.py).
    - Verify configured accounts:
-     ```powershell
+     ```bash
      python tiktok_upload.py --list-accounts
      ```
+
+---
+
+## 9-Style Muted Account Preset Matrix
+
+By default, the agent generates **3 distinct muted videos per account (9 total)** with **strictly `speed >= 1.0x`**, **100% muted stereo AAC output** (ready for adding TikTok songs in-app), **no clip cap**, and **zero forbidden transitions** (`dissolve`, `pixelize`, `slide*`, `smooth*`):
+
+| Account & Pacing | Preset (`--style`) | Label | Key Behavior |
+|---|---|---|---|
+| **Account 1 — Slow** *(for slow/chill TikTok songs, `1.0x`; active clips `<3.0s`, `3.0s` holds only on still/shake-free shots)* | `account1_slow_v1` | Slow Unboxing Ritual | `1.0x`, **zero zoom animation**, sparing `0.30s` section fades |
+| | `account1_slow_v2` | Aesthetic Lifestyle Mood | `1.0x`, no box, gentle `1.00 ↔ 1.08` cosine breathing, soft `0.30s` fades |
+| | `account1_slow_v3` | Close-Up Detail Study | `1.0x`, macro/detail focus, slow `1.10 → 1.00` pull-out reveals, 100% hard cuts |
+| **Account 2 — Fast** *(for upbeat/high-BPM TikTok songs, `1.5x–2.4x`; 100% hard cuts)* | `account2_fast_v1` | Fast-In/Out Multi-Angle | `1.5x`, alternating `1.00 ↔ 1.14` quintic fast-in/out + settle closing |
+| | `account2_fast_v2` | Zero-Box Beat-Bounce Blitz | `1.5x`, no box, peak-synced `1.00 → 1.22x` drum-beat bounce surging into every cut |
+| | `account2_fast_v3` | Velocity & Boomerang Remix | Non-chronological wild cut, lighter `1.16x` bounce, quadratic `ramp_up`/`ramp_down`, 4-part `ramp_down_boomerang`, `0.7–1.0s` zero-bounce `flash_clean` cuts |
+| **Account 3 — Normal** *(all-rounder for any TikTok song, `1.0x`; 100% hard cuts)* | `account3_normal_v1` | Classic Unboxing-to-Demo | `1.0x`, selective `10%` linear zooms on static/hero shots only |
+| | `account3_normal_v2` | Product-First Demo | `1.0x`, no box, selective `1.00 ↔ 1.08` cosine zooms on static/hero shots only |
+| | `account3_normal_v3` | Curated Top-Angles Cut | `1.0x`, tighter cuts, selective `1.10 → 1.00` ease-out settle on static/hero shots only |
 
 ---
 
 ## Usage
 
 1. **Provide source videos (via `input/` or Antigravity chat):**
-   - You can place video files directly in `input/` (e.g., `input\product.mp4`) **or upload/attach your input video(s) directly in the Antigravity chat** (or share a link).
-   - When multiple videos are uploaded at once, they are placed together in a batch subfolder inside `input/` (e.g., `input\batch_001\`), analyzed individually (for token/cache efficiency), and always combined into one final highlight video.
-2. **Ask the agent to edit your video:**
-   - Editing preferences are asked upfront at the start:
-     - **Audio mode:** Clean original audio (`Recommended, default`), Retain original audio only, or Mute original audio + add SFX
-     - **Transitions:** No transitions — clean hard cuts only (`Recommended, default`) or Subtle fade transitions on major scene shifts only (no slide transitions)
-     - **Independent review:** Skip review (`Recommended, default`) or Run independent review
-     - **Captions:** No captions (`Recommended, default`) or per-word `.srt` captions (`Taglish`, `English`, or `Filipino`)
-     - **Workflow permissions:** Always allow all workflow permissions (`Recommended, default`) or Allow permissions individually as work progresses
-   - **Post-render review & TikTok upload:** Once the finished video is rendered, the agent prompts you to review the video first, and then asks after your review whether you want to upload it as a TikTok draft (`Do not upload` default, or target account(s)).
+   - Place video files inside `input/` (e.g., `input/product.mp4`) or attach/link them directly in chat.
+   - Multiple videos uploaded together are analyzed individually in one `video_analysis.py` run (preserving local window caching) and combined across the edit plans.
+2. **Ask the agent to generate videos (and optional thumbnails):**
+   - Default workflow produces all **9 muted account-style videos** (or single-account / custom `normal` / `fast` / `both` modes).
+   - Optional **9 matching `9:16` thumbnails (3 per account)** anchor directly to raw video frames + `thumbnail_references/` using `generate_thumbnails.py` (`gemini-3.1-flash-image`, exact 1:1 product scale, `85mm f/1.2` creamy bokeh + strong subject pop), retaining the real desk setup for all accounts while adapting female accounts (e.g., **Mary Jane**) with **naturally feminine hands** and **clean white background lighting** (vs warm-amber lighting & male hands for **Armando** / **Jayson**).
+   - Post-render **TikTok draft uploads** include **1 single short, relatable Taglish sentence** matched to each account's `display_name` voice (chill everyday one-liner for male/neutral accounts; light casual chat-message feminine style for female accounts — zero fluff, zero emojis, zero em-dashes) + **5 all-lowercase hashtags** in copyable ` ```text ` blocks.
 3. **Standalone CLI commands:**
    - Analyze footage:
-     ```powershell
-     python video_analysis.py "input\product.mp4" --output "output\scene_screenshots\run-id\scene-analysis.json"
+     ```bash
+     python video_analysis.py "input/product.mp4" --output "output/scene_screenshots/run-id/scene-analysis.json"
+     ```
+   - Render an edit plan using any of the 9 account style presets (or `--pace normal|fast|both`):
+     ```bash
+     python render_video.py "temp/plan_account1_v1.json" \
+       --analysis "output/scene_screenshots/run-id/scene-analysis.json" \
+       --style account1_slow_v1 \
+       --audio mute \
+       --output "output/01_Account1_Slow_V1.mp4"
+     ```
+   - Generate 9:16 bokeh thumbnails from a batch spec JSON:
+     ```bash
+     python generate_thumbnails.py "temp/thumbnail_spec.json" --output-dir "output/thumbnails"
      ```
    - Upload a rendered video as a TikTok draft:
-     ```powershell
-     python tiktok_upload.py "output\final.mp4" --account 1
-     python tiktok_upload.py "output\final.mp4" --account all
+     ```bash
+     python tiktok_upload.py "output/01_Account1_Slow_V1.mp4" --account 1
+     python tiktok_upload.py "output/final.mp4" --account all
+     ```
+   - Run unit tests:
+     ```bash
+     python -m unittest discover -s tests -v
      ```
 
 ---
 
 ## How Analysis & Caching Work
 
-- [video_analysis.py](./video_analysis.py) analyzes each source video in **60-second windows** sampled at **2.0 fps** (configurable in `video_analysis.py`), tagging `1–3` strong hook candidates (`is_hook: true` / `hook_segments`), preserving distinct camera angles and shot scales, and discarding clumsy setup, genuine dead air, fails, and same-angle retakes.
+- [video_analysis.py](./video_analysis.py) analyzes each source video in **60-second windows** sampled at **2.0 fps**, tagging `1–3` strong hook candidates (`is_hook: true` / `hook_segments`), preserving all distinct camera angles and shot scales (no clip cap), and discarding clumsy setup, genuine dead air, fails, and true same-angle retakes.
 - Matching window analyses are cached locally under `temp/gemini-analysis-cache/` by content hash, window bounds, model, sampling, prompt, and schema. Delete cache files if you want a completely fresh API run.
-- Default render output is `1080x1920`, `30 fps` MP4 (`libx264` + `aac`); final video duration scales with the number of usable scenes from the analysis (with a `2–3s` final closing clip).
+- Default render output is `1080x1920`, exact `30/1` CFR MP4 (`libx264` + muted `48 kHz` stereo `aac`), with total duration scaling naturally with the number of usable scenes.
 
 ---
 
 ## Skills
 
-- [video-workflow](.agents/skills/video-workflow/SKILL.md): Full analysis, planning, rendering, and upfront preference/upload workflow.
-- [video-scene-trimming](.agents/skills/video-scene-trimming/SKILL.md): Post-process `scene-analysis.json`, strip setup/mid-action pauses, and trim long scenes.
+- [video-workflow](.agents/skills/video-workflow/SKILL.md): Full analysis, 9-style muted account matrix planning, rendering, optional bokeh thumbnails, and upfront preference/upload workflow.
+- [video-scene-trimming](.agents/skills/video-scene-trimming/SKILL.md): Post-process `scene-analysis.json`, strip setup/mid-action pauses, preserve all distinct angles (no clip cap), and apply per-account duration/stillness rules.
 - [video-review](.agents/skills/video-review/SKILL.md): Independent checkpoint review (`analysis`, `planning`, `final_output`).
-- [video-subtitles](.agents/skills/video-subtitles/SKILL.md): Generate and burn in per-word captions (`Taglish`, `English`, `Filipino`).
-- [tiktok-draft-upload](.agents/skills/tiktok-draft-upload/SKILL.md): Generate TikTok captions/hashtags and upload finished videos as drafts.
+- [video-subtitles](.agents/skills/video-subtitles/SKILL.md): Generate and burn in per-word captions (`Taglish`, `English`, `Filipino`) when explicitly requested.
+- [tiktok-draft-upload](.agents/skills/tiktok-draft-upload/SKILL.md): Generate single-sentence relatable TikTok captions + 5 lowercase hashtags and upload finished videos as drafts.

@@ -1,0 +1,113 @@
+import unittest
+
+import render_video
+
+
+class TestRenderVideo(unittest.TestCase):
+    def test_all_nine_presets_have_speed_gte_one_and_muted_audio(self) -> None:
+        self.assertEqual(len(render_video.STYLE_PRESETS), 9)
+        for name, preset in render_video.STYLE_PRESETS.items():
+            self.assertGreaterEqual(preset["speed"], 1.0, f"{name} must never go below 1.0x")
+            self.assertEqual(preset["audio_mode"], "mute", f"{name} must be muted")
+
+    def test_speed_below_one_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            render_video.build_video_filter(speed=0.85, frames=60, zoom_start=1.0, zoom_end=1.08, curve="ease_in_out")
+        with self.assertRaises(ValueError):
+            render_video.resolve_clip_settings(
+                {"video_id": "video_1", "start_sec": 0.0, "end_sec": 2.5, "speed": 0.9},
+                index=0,
+                total=2,
+                style="account1_slow_v1",
+            )
+
+    def test_build_zoom_expression_fast_in_out_branchless(self) -> None:
+        expr = render_video.build_zoom_expression(1.0, 1.14, 48, curve="fast_in_out")
+        self.assertIn("max(1.0,", expr)
+        self.assertIn("0.5+0.5*", expr)
+        self.assertNotIn("pow(", expr)
+
+    def test_account1_slow_v1_has_no_zoom_animation(self) -> None:
+        clip = {"video_id": "video_1", "start_sec": 5.2, "end_sec": 7.6}
+        for i in range(4):
+            cfg = render_video.resolve_clip_settings(clip, index=i, total=4, style="account1_slow_v1")
+            self.assertEqual((cfg["zoom_start"], cfg["zoom_end"]), (1.0, 1.0))
+
+    def test_account2_fast_v3_velocity_remix_and_boomerang(self) -> None:
+        c_ramp = render_video.resolve_clip_settings(
+            {"video_id": "video_1", "start_sec": 1.0, "end_sec": 3.4, "velocity_mode": "ramp_up"},
+            index=0,
+            total=4,
+            style="account2_fast_v3",
+        )
+        c_boom = render_video.resolve_clip_settings(
+            {"video_id": "video_1", "start_sec": 4.0, "end_sec": 6.6, "velocity_mode": "ramp_down_boomerang"},
+            index=1,
+            total=4,
+            style="account2_fast_v3",
+        )
+        c_clean = render_video.resolve_clip_settings(
+            {"video_id": "video_1", "start_sec": 7.0, "end_sec": 8.6, "velocity_mode": "flash_clean"},
+            index=2,
+            total=4,
+            style="account2_fast_v3",
+        )
+        c_end = render_video.resolve_clip_settings(
+            {"video_id": "video_1", "start_sec": 9.0, "end_sec": 11.8},
+            index=3,
+            total=4,
+            style="account2_fast_v3",
+        )
+        self.assertEqual((c_ramp["velocity_mode"], c_ramp["zoom_curve"]), ("ramp_up", "velocity_ramp_up"))
+        self.assertEqual((c_boom["velocity_mode"], c_boom["zoom_curve"]), ("ramp_down_boomerang", "velocity_boomerang"))
+        self.assertEqual((c_clean["velocity_mode"], c_clean["zoom_start"], c_clean["zoom_end"]), ("flash_clean", 1.0, 1.0))
+        self.assertEqual((c_end["velocity_mode"], c_end["zoom_curve"]), ("ramp_down", "bounce_close"))
+        fc, est_dur = render_video.build_boomerang_filter_complex(raw_dur=2.6, zoom_start=1.0, zoom_end=1.16)
+        self.assertIn("reverse", fc)
+        self.assertIn("concat=n=4", fc)
+        self.assertGreater(est_dur, 1.0)
+
+    def test_account3_normal_zooms_only_static_or_final_clip(self) -> None:
+        demo = render_video.resolve_clip_settings(
+            {"video_id": "video_1", "start_sec": 1.0, "end_sec": 3.0, "is_static": False},
+            index=0,
+            total=3,
+            style="account3_normal_v1",
+        )
+        static = render_video.resolve_clip_settings(
+            {"video_id": "video_1", "start_sec": 4.0, "end_sec": 6.0, "is_static": True},
+            index=1,
+            total=3,
+            style="account3_normal_v1",
+        )
+        self.assertEqual((demo["zoom_start"], demo["zoom_end"]), (1.0, 1.0))
+        self.assertNotEqual(static["zoom_start"], static["zoom_end"])
+
+    def test_account2_fast_v2_beat_bounce_patterns(self) -> None:
+        clip = {"video_id": "video_1", "start_sec": 1.0, "end_sec": 3.8}
+        curves = [
+            render_video.resolve_clip_settings(clip, index=i, total=6, style="account2_fast_v2")["zoom_curve"]
+            for i in range(6)
+        ]
+        self.assertEqual(
+            curves,
+            ["bounce_open", "drum_fast_slow", "double_pump", "drum_slow_fast", "bounce_in_out", "bounce_close"],
+        )
+        for c in ("bounce_open", "bounce_in_out", "double_pump", "drum_fast_slow", "drum_slow_fast", "bounce_close"):
+            expr = render_video.build_zoom_expression(1.0, 1.22, 54, curve=c)
+            self.assertIn("max(1.0,", expr)
+            self.assertNotIn("pow(", expr)
+
+    def test_resolve_clip_settings_rejects_forbidden_transitions(self) -> None:
+        for bad in ("dissolve", "pixelize", "slideleft", "smoothleft"):
+            with self.assertRaises(ValueError):
+                render_video.resolve_clip_settings(
+                    {"video_id": "video_1", "start_sec": 0.0, "end_sec": 2.0, "transition_out": bad},
+                    index=0,
+                    total=2,
+                    style="account1_slow_v1",
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
