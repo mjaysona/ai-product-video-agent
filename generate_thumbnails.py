@@ -31,11 +31,19 @@ BOKEH_DIRECTIVE = (
     "strong subject pop."
 )
 FIDELITY_DIRECTIVE = (
-    "Preserve the EXACT 1:1 product size, height-to-width proportions, geometry, "
-    "scale relative to the hand and desk, finish, color, and branding shown in the "
-    "raw video frames—do NOT widen, shorten, bloat, or shrink the product. Do not "
-    "invent extra buttons, logos, text, watermarks, or mismatched accessories. Keep "
-    "the composition clean, vertical 9:16, and true to the product's real use case."
+    "Frame the product tightly as the unmistakable hero (filling ~65-80% of the 9:16 "
+    "frame width as shown in the cropped reference frame). Preserve the EXACT 1:1 "
+    "product size, height-to-width proportions, geometry, scale relative to the hand "
+    "and desk, finish, color, and branding shown in the raw video frames—do NOT widen, "
+    "shorten, bloat, or shrink the product. Do not invent extra buttons, logos, text, "
+    "watermarks, or mismatched accessories. Keep the composition clean, vertical 9:16, "
+    "and true to the product's real use case."
+)
+CLEANUP_DIRECTIVE = (
+    "Remove all visible dust specks, white lint, fuzz, fingerprints, smudges, and stray "
+    "debris from the product, lenses, desk mat, laptop, and surrounding surfaces so "
+    "everything looks spotless and studio-clean while preserving authentic matte, metal, "
+    "and woven-fabric textures."
 )
 PERSONA_DIRECTIVES: dict[str, str] = {
     "feminine": (
@@ -132,6 +140,7 @@ def build_thumbnail_prompt(
         scene_brief.strip(),
         PERSONA_DIRECTIVES[resolved_persona],
         FIDELITY_DIRECTIVE,
+        CLEANUP_DIRECTIVE,
     ]
     if enhance_bokeh:
         parts.append(BOKEH_DIRECTIVE)
@@ -540,15 +549,184 @@ def generate_batch(
     return {"generated": results}
 
 
+def clean_surface_dust(
+    image_path: Path,
+    output_path: Path | None = None,
+    *,
+    smooth_bg_max: int = 95,
+    smooth_texture_max: int = 9,
+    smooth_p95_margin: int = 12,
+    lint_peak_min: int = 210,
+    lint_p95_margin: int = 66,
+    max_blob_area: int = 120,
+    dilate_px: int = 1,
+) -> dict:
+    """Remove isolated bright dust/lint specks locally using pure Python + Pillow ($0 API cost).
+
+    Uses a 2-regime surrounding-ring detector so smooth dark surfaces (lenses, matte laptops,
+    bokeh areas) are scrubbed of subtle dust while crisp textured fabrics only lose obvious
+    pure-white lint specks without blurring normal weave or specular product edges.
+    """
+    from collections import deque
+    from PIL import Image, ImageFilter
+
+    src_img = Image.open(image_path).convert("RGB")
+    w, h = src_img.size
+    gray = src_img.convert("L")
+    med = gray.filter(ImageFilter.MedianFilter(size=11))
+    g_px = gray.load()
+    m_px = med.load()
+
+    cand = [[False] * w for _ in range(h)]
+    for y in range(4, h - 4):
+        for x in range(4, w - 4):
+            bg = m_px[x, y]
+            g = g_px[x, y]
+            if bg <= smooth_bg_max and (g - bg) >= 14:
+                cand[y][x] = True
+            elif bg <= 145 and g >= lint_peak_min and (g - bg) >= 58:
+                cand[y][x] = True
+
+    visited = [[False] * w for _ in range(h)]
+    speck_mask = [[False] * w for _ in range(h)]
+    speck_count = 0
+
+    for y in range(4, h - 4):
+        for x in range(4, w - 4):
+            if not cand[y][x] or visited[y][x]:
+                continue
+            q = deque([(x, y)])
+            visited[y][x] = True
+            comp: list[tuple[int, int]] = []
+            min_x = max_x = x
+            min_y = max_y = y
+            while q:
+                cx, cy = q.popleft()
+                comp.append((cx, cy))
+                if cx < min_x:
+                    min_x = cx
+                if cx > max_x:
+                    max_x = cx
+                if cy < min_y:
+                    min_y = cy
+                if cy > max_y:
+                    max_y = cy
+                for ny in range(max(1, cy - 1), min(h - 1, cy + 2)):
+                    for nx in range(max(1, cx - 1), min(w - 1, cx + 2)):
+                        if cand[ny][nx] and not visited[ny][nx]:
+                            visited[ny][nx] = True
+                            q.append((nx, ny))
+
+            area = len(comp)
+            bw = max_x - min_x + 1
+            bh = max_y - min_y + 1
+            if area > max_blob_area or max(bw, bh) > 22:
+                continue
+
+            comp_set = set(comp)
+            ring_vals: list[int] = []
+            for py in range(max(0, min_y - 4), min(h, max_y + 5)):
+                for px in range(max(0, min_x - 4), min(w, max_x + 5)):
+                    if (px, py) in comp_set:
+                        continue
+                    if (min_x - 1 <= px <= max_x + 1) and (min_y - 1 <= py <= max_y + 1):
+                        continue
+                    ring_vals.append(g_px[px, py])
+            if len(ring_vals) < 12:
+                continue
+            ring_vals.sort()
+            p50 = ring_vals[len(ring_vals) // 2]
+            p90 = ring_vals[int(len(ring_vals) * 0.90)]
+            p95 = ring_vals[int(len(ring_vals) * 0.95)]
+            ring_texture = p90 - p50
+            peak_val = max(g_px[px, py] for px, py in comp)
+
+            keep = False
+            if ring_texture <= smooth_texture_max and p50 <= smooth_bg_max:
+                if (peak_val - p95) >= smooth_p95_margin:
+                    keep = True
+            else:
+                if peak_val >= lint_peak_min and (peak_val - p95) >= lint_p95_margin and area >= 2:
+                    keep = True
+            if not keep:
+                continue
+
+            speck_count += 1
+            for px, py in comp:
+                for dy in range(-dilate_px, dilate_px + 1):
+                    for dx in range(-dilate_px, dilate_px + 1):
+                        nx, ny = px + dx, py + dy
+                        if 0 <= nx < w and 0 <= ny < h:
+                            speck_mask[ny][nx] = True
+
+    out_img = src_img.copy()
+    o_px = out_img.load()
+    masked_coords = [(x, y) for y in range(h) for x in range(w) if speck_mask[y][x]]
+    unfilled = set(masked_coords)
+    filled_vals: dict[tuple[int, int], tuple[float, float, float]] = {}
+
+    while unfilled:
+        progress: list[tuple[tuple[int, int], tuple[float, float, float]]] = []
+        for x, y in unfilled:
+            sr = sg = sb = cnt = 0.0
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    if dx == 0 and dy == 0:
+                        continue
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in unfilled:
+                        r, g, b = filled_vals[(nx, ny)] if (nx, ny) in filled_vals else o_px[nx, ny]
+                        sr += r
+                        sg += g
+                        sb += b
+                        cnt += 1
+            if cnt > 0:
+                progress.append(((x, y), (sr / cnt, sg / cnt, sb / cnt)))
+        if not progress:
+            break
+        for coord, val in progress:
+            filled_vals[coord] = val
+            unfilled.remove(coord)
+
+    for _ in range(10):
+        nxt: dict[tuple[int, int], tuple[float, float, float]] = {}
+        for x, y in masked_coords:
+            sr = sg = sb = cnt = 0.0
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and 0 <= ny < h:
+                    r, g, b = filled_vals[(nx, ny)] if (nx, ny) in filled_vals else o_px[nx, ny]
+                    sr += r
+                    sg += g
+                    sb += b
+                    cnt += 1
+            nxt[(x, y)] = (sr / cnt, sg / cnt, sb / cnt)
+        filled_vals = nxt
+
+    for (x, y), (r, g, b) in filled_vals.items():
+        o_px[x, y] = (int(round(r)), int(round(g)), int(round(b)))
+
+    dest = output_path or image_path
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    save_kwargs = {"quality": 94} if dest.suffix.lower() in {".jpg", ".jpeg"} else {}
+    out_img.save(dest, **save_kwargs)
+    return {
+        "input_path": str(image_path),
+        "output_path": str(dest),
+        "specks_removed": speck_count,
+        "pixels_inpainted": len(masked_coords),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Generate 9:16 vertical product thumbnails (3 per account) using "
-            "gemini-3.1-flash-lite-image at 1K (plus optional --batch 50%-off mode)."
+            "gemini-3.1-flash-lite-image at 1K (plus optional --batch 50%-off mode and --clean-dust)."
         )
     )
     parser.add_argument("spec", nargs="?", type=Path, default=None, help="Path to thumbnail batch spec JSON")
-    parser.add_argument("--output-dir", required=True, type=Path, help="Output directory for generated thumbnails")
+    parser.add_argument("--output-dir", required=False, type=Path, default=None, help="Output directory for generated thumbnails")
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Gemini image model (default: {DEFAULT_MODEL})")
     parser.add_argument("--aspect-ratio", default=DEFAULT_ASPECT_RATIO, help="Output aspect ratio (default: 9:16)")
     parser.add_argument(
@@ -570,7 +748,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch", action="store_true", help="Use Gemini Batch API (~50%% off standard image output rates)")
     parser.add_argument("--batch-submit-only", action="store_true", help="Submit --batch job and exit immediately with job name")
     parser.add_argument("--batch-poll", default=None, help="Poll an existing Batch API job name and download its outputs")
+    parser.add_argument(
+        "--clean-dust",
+        type=Path,
+        default=None,
+        help="Run local $0 Pillow dust/lint removal on an image file or directory of JPG/PNG thumbnails",
+    )
     args = parser.parse_args(argv)
+
+    if args.clean_dust is not None:
+        target = args.clean_dust
+        files = [target] if target.is_file() else sorted(
+            p for p in target.iterdir() if p.suffix.lower() in {".jpg", ".jpeg", ".png"}
+        )
+        cleaned = []
+        for fp in files:
+            dest = (args.output_dir / fp.name) if args.output_dir else fp
+            cleaned.append(clean_surface_dust(fp, dest))
+        print(json.dumps({"cleaned": cleaned}, indent=2))
+        return 0
+
+    if args.output_dir is None:
+        parser.error("--output-dir is required unless --clean-dust is used in-place.")
 
     if args.batch_poll:
         out = poll_batch_job(
@@ -584,7 +783,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.spec is None:
-        parser.error("spec is required unless --batch-poll is specified.")
+        parser.error("spec is required unless --batch-poll or --clean-dust is specified.")
 
     out = generate_batch(
         spec_path=args.spec,

@@ -255,16 +255,22 @@ the separate **`graphic-designer`** agent (`.agents/agents/graphic-designer.md`,
 `.agents/skills/product-thumbnails/SKILL.md`) right after rendering finishes:
 1. Pass the analyzed source video(s), `scene-analysis.json`, product name, configured TikTok
    account `display_name`s, and target output directory (`output/<product>_thumbnails/`).
-2. `graphic-designer` extracts clean multi-angle raw frames from the footage and uses the
-   cost-optimized free-first waterfall (built-in Antigravity `generate_image` at $0 API cost first,
-   falling back to `generate_thumbnails.py` on `gemini-3.1-flash-lite-image` at `1K` + `--skip-existing`
-   or `--batch` ~50%-off mode) to produce **3 distinct `9:16` thumbnails per account (9 total)** with:
-   - **Strict 1:1 product scale & proportions** anchored directly to the raw video frames.
+2. `graphic-designer` extracts clean multi-angle raw frames, **locally pre-crops every reference
+   frame tightly around the product (~65–80% of the 9:16 width)** and inspects the cropped contact
+   sheet first, then uses the cost-optimized free-first waterfall (built-in Antigravity
+   `generate_image` at $0 API cost first; if Tier 1 hits its rolling quota, **STOP and prompt the
+   user** with the cooldown timer asking whether to wait for free Tier 1 quota or switch to paid
+   Tier 2 `generate_thumbnails.py` on `gemini-3.1-flash-lite-image` at `1K` + `--skip-existing`
+   or `--batch` ~50%-off mode — never silently switch to paid API) to produce **3 distinct `9:16`
+   thumbnails per account (9 total)** with:
+   - **Tight product-focused framing (~65–80% width) & strict 1:1 product scale** anchored directly
+     to the pre-cropped raw video frames (no distant wide shots).
    - **Real desk setup retained across all accounts**, adapting female accounts (e.g., **Mary Jane**)
      with **naturally feminine slender hands** and **clean, soft neutral-white background lighting**
      (vs warm-amber lighting & natural masculine hands for **Armando** / **Jayson**).
-   - **Creamy `85mm f/1.2` background bokeh** and strong subject pop, plus mandatory visual QA
-     before delivery (and Drive upload into a `Thumbnails` subfolder when delivering to Drive).
+   - **Creamy `85mm f/1.2` background bokeh**, strong subject pop, and **spotless dust/lint/smudge
+     removal** (in prompts + optional local Python/Pillow speck cleanup at $0), plus mandatory visual
+     QA before delivery (and Drive upload into a `Thumbnails` subfolder when delivering to Drive).
 
 ## 5. User review & TikTok draft upload (post-render two-step prompt)
 

@@ -27,7 +27,9 @@ class TestGenerateThumbnails(unittest.TestCase):
             enhance_bokeh=True,
         )
         self.assertIn("9:16", prompt)
+        self.assertIn("65-80%", prompt)
         self.assertIn("EXACT 1:1 product size", prompt)
+        self.assertIn("dust specks", prompt)
         self.assertIn("clean, soft neutral-white", prompt)
         self.assertIn("naturally feminine", prompt)
         self.assertIn("85mm f/1.2", prompt)
@@ -169,6 +171,31 @@ class TestGenerateThumbnails(unittest.TestCase):
             self.assertEqual(reqs[0].config.image_config.aspect_ratio, "9:16")
             self.assertEqual(reqs[0].config.image_config.image_size, "1K")
             self.assertEqual(reqs[0].metadata["filename"], "07_MaryJane_Thumb_V1.jpg")
+
+    def test_clean_surface_dust_removes_isolated_specks_preserves_large_highlights(self) -> None:
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "dusty.png"
+            out = Path(td) / "clean.png"
+            # Dark 64x64 surface with a tiny 2x2 white dust speck and a large 24x24 highlight block
+            im = Image.new("RGB", (64, 64), (24, 24, 26))
+            px = im.load()
+            for dy in range(2):
+                for dx in range(2):
+                    px[16 + dx, 16 + dy] = (230, 230, 230)
+            for y in range(32, 56):
+                for x in range(32, 56):
+                    px[x, y] = (240, 240, 240)
+            im.save(src)
+
+            res = generate_thumbnails.clean_surface_dust(src, out)
+            self.assertGreaterEqual(res["specks_removed"], 1)
+            cleaned = Image.open(out).convert("RGB")
+            # Tiny dust speck should be blended back into dark surface
+            self.assertLess(cleaned.getpixel((16, 16))[0], 50)
+            # Large highlight region must remain untouched
+            self.assertGreater(cleaned.getpixel((44, 44))[0], 220)
 
 
 if __name__ == "__main__":
