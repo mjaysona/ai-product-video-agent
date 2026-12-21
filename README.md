@@ -67,7 +67,7 @@ Skip this section if you only want local video editing/rendering. To upload draf
 
 ## 9-Style Muted Account Preset Matrix
 
-By default, the agent generates **3 distinct muted videos per account (9 total)** with **distinct 2–3 clip opening hook sequences per video** (varying hooks across all 9 videos), **strictly `speed >= 1.0x`**, **100% muted stereo AAC output** (ready for adding TikTok songs in-app), **no clip cap**, and **zero forbidden transitions** (`dissolve`, `pixelize`, `slide*`, `smooth*`):
+By default, the agent generates **3 distinct muted videos per account (9 total)** with **varied `1–3` clip opening hooks (`2` ideal, `1` min, `3` max — never box/plastic/unwrapping)**, **strictly `speed >= 1.0x`**, **100% muted stereo AAC output** (ready for adding TikTok songs in-app), **no clip cap**, and **zero forbidden transitions** (`dissolve`, `pixelize`, `slide*`, `smooth*`):
 
 | Account & Pacing | Preset (`--style`) | Label | Key Behavior |
 |---|---|---|---|

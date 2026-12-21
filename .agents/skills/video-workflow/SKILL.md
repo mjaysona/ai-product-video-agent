@@ -124,18 +124,22 @@ subtitles or captions unless the user explicitly specifies in their instruction 
 - **Forbidden transitions (NEVER use):** NEVER use `dissolve`, `pixelize`, or slide/smooth
   transitions (`slideleft`, `slideright`, `slideup`, `slidedown`, `smoothleft`, `smoothright`,
   `smoothup`, `smoothdown`) under any circumstance.
-- **Multi-clip diverse hooks (2–3 hook clips per video, distinct across all 9 videos):**
-  - Open **every** video with a **2–3 clip visual hook sequence** (2–3 snappy, high-interest
-    product beats back-to-back at the start: `~1.4–2.0s` each for Account 1 Slow, `~1.0–1.5s`
-    output for Account 2 Fast, `~1.2–1.8s` each for Account 3 Normal) before transitioning into
-    the main story progression.
+- **Diverse hooks (`1` min, `2` ideal, `3` max — NEVER box/plastic/unwrapping):**
+  - Open every video with **`1–3` strong visual hook clips** — **`2` clips is ideal**, **`1` is the
+    minimum**, and **`3` is the maximum** (use 3 ONLY when 3 genuinely strong, distinct hooks exist;
+    never force 3 clips). Keep hook clips snappy (`~1.4–2.2s` for Account 1 Slow, `~1.0–1.5s`
+    output for Account 2 Fast, `~1.2–2.0s` for Account 3 Normal).
+  - **NEVER use unboxing, box flaps, or removing/unwrapping an item from plastic, bubble wrap, or a
+    box as a hook:** Hooks must ONLY showcase the clean, unwrapped product itself (e.g., water pour,
+    flip-straw pop, lid unscrew/straw reveal, handle carry, collar/logo macro, 304 steel interior,
+    spout snap, or clean settled hero placement).
+  - **Always complete the action inside every hook clip:** Never cut a hook clip abruptly before a
+    physical action finishes (for example, if setting the product onto a coaster/desk, hold until
+    the product actually lands and settles cleanly on the surface).
   - **Vary hooks as much as possible across videos:** NEVER open multiple videos with the same
-    first clip or identical hook sequence when the footage supports different moments. Across a
-    9-video batch, assign **9 distinct opening hook themes and distinct first clips** (e.g.,
-    bubble-wrap reveal, desk placement, collar/logo macro, flip-straw pop, unscrewing lid + straw,
-    water pour macro, box flaps, handle lift, medium water pour) and avoid duplicating those exact
-    hook clips later in the same video's body.
-- **Chronological order & integrity:** After the 2–3 clip opening hook sequence, keep remaining
+    first clip or identical hook sequence when the footage supports different moments. Avoid
+    duplicating the exact hook clips later in the same video's body.
+- **Chronological order & integrity:** After the 1–3 clip opening hook sequence, keep remaining
   clips in source order **except** `account2_fast_v3` (*Velocity & Boomerang Remix*), which
   intentionally sequences shots **non-chronologically** for high-energy remix variety. Always keep
   actions complete and matching the same physical component/take.
