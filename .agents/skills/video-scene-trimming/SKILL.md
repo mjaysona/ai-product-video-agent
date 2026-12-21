@@ -19,6 +19,7 @@ Use this skill immediately after `video_analysis.py` returns `scene-analysis.jso
 1. Compare kept segments across **all** windows (not just adjacent segments).
 2. **NO clip cap:** Never artificially cap the number of clips on any account (especially Account 1). Cover **every** distinct usable camera angle, demonstration, and shot scale (`wide`, `medium`, `close-up detail`, `front`, `45°`, `side`, `back`, `top`, `bottom`) as separate usable shots (`keep: true`) as long as the camera perspective, shot scale, action, or background meaningfully changes.
 3. **Only deduplicate true same-angle retakes (~90%+ same background/framing):** Mark a shot `keep: false` (`discard_reason: "repetitive"`) **only** when the camera angle, framing, and background are **~90% or more the same** showing the same view or action. Keep only the cleanest, best-framed take.
+4. **Preserve a diverse hook pool (for distinct 2–3 clip hooks per video):** Retain all distinct high-interest beats (reveals, pours, lid/straw mechanisms, handle carries, macro hardware details, desk placements) so multi-video account batches can give **each video its own unique 2–3 clip opening hook sequence** without reusing the same opening hook across videos.
 
 ## 3. Clip duration & pacing rules (Speed strictly >= 1.0x)
 

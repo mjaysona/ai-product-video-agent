@@ -120,10 +120,21 @@ subtitles or captions unless the user explicitly specifies in their instruction 
 - **Forbidden transitions (NEVER use):** NEVER use `dissolve`, `pixelize`, or slide/smooth
   transitions (`slideleft`, `slideright`, `slideup`, `slidedown`, `smoothleft`, `smoothright`,
   `smoothup`, `smoothdown`) under any circumstance.
-- **Chronological order & integrity:** Keep clips in source order (optional strongest `hook_segments`
-  opening at index 0 without duplicating it) **except** `account2_fast_v3` (*Velocity & Boomerang
-  Remix*), which intentionally sequences shots **non-chronologically** for high-energy remix variety.
-  Always keep actions complete and matching the same physical component/take.
+- **Multi-clip diverse hooks (2–3 hook clips per video, distinct across all 9 videos):**
+  - Open **every** video with a **2–3 clip visual hook sequence** (2–3 snappy, high-interest
+    product beats back-to-back at the start: `~1.4–2.0s` each for Account 1 Slow, `~1.0–1.5s`
+    output for Account 2 Fast, `~1.2–1.8s` each for Account 3 Normal) before transitioning into
+    the main story progression.
+  - **Vary hooks as much as possible across videos:** NEVER open multiple videos with the same
+    first clip or identical hook sequence when the footage supports different moments. Across a
+    9-video batch, assign **9 distinct opening hook themes and distinct first clips** (e.g.,
+    bubble-wrap reveal, desk placement, collar/logo macro, flip-straw pop, unscrewing lid + straw,
+    water pour macro, box flaps, handle lift, medium water pour) and avoid duplicating those exact
+    hook clips later in the same video's body.
+- **Chronological order & integrity:** After the 2–3 clip opening hook sequence, keep remaining
+  clips in source order **except** `account2_fast_v3` (*Velocity & Boomerang Remix*), which
+  intentionally sequences shots **non-chronologically** for high-energy remix variety. Always keep
+  actions complete and matching the same physical component/take.
 - **Closing look:** End standard/slow/normal videos with `1–3` clean unobstructed closing views
   (final clip `2.0–3.0s` raw/visible).
 

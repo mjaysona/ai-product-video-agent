@@ -57,6 +57,9 @@ Compare the plan with the notes, user instruction, and any targeted evidence:
     (must be 100% hard cuts).
   - **Fail** if `dissolve`, `pixelize`, or slide/smooth transitions (`slide*`, `smooth*`) are
     planned anywhere.
+  - **Fail** if a video lacks a **2–3 clip opening hook sequence** (when sufficient distinct
+    footage exists) or if a multi-video batch reuses the same opening first clip/hook across
+    multiple videos instead of varying hooks.
   - **Fail** if captions or subtitles are included when the user did not explicitly request them.
   - Cropping must preserve important product parts, and any requested cue assets must be available.
 
