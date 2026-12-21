@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -42,6 +43,11 @@ FORBIDDEN_TRANSITIONS = {
 DEFAULT_FAST_SPEED = 1.5
 DEFAULT_FAST_ZOOM_MAX = 1.14
 DEFAULT_XFADE_DURATION = 0.18
+DEFAULT_EDGE_GUARD_THRESHOLD = 6.5
+DEFAULT_MID_CUT_THRESHOLD = 15.0
+DEFAULT_EDGE_WINDOW_SEC = 0.55
+DEFAULT_EDGE_SAFETY_PAD_SEC = 0.06
+DEFAULT_EDGE_MIN_DUR_SEC = 0.80
 
 STYLE_PRESETS: dict[str, dict] = {
     "account1_slow_v1": {
@@ -190,6 +196,140 @@ def probe_stream_info(path: Path) -> dict:
         "r_frame_rate": v_stream.get("r_frame_rate"),
         "avg_frame_rate": v_stream.get("avg_frame_rate"),
     }
+
+
+def detect_internal_scene_cuts(
+    src_path: Path,
+    start_sec: float,
+    end_sec: float,
+    *,
+    threshold: float = DEFAULT_EDGE_GUARD_THRESHOLD,
+) -> list[tuple[float, float]]:
+    """Detect internal hard scene cuts inside [start_sec, end_sec] using FFmpeg scdet.
+
+    Returns a sorted list of (relative_time_sec, scd_score) pairs strictly inside the clip.
+    """
+    raw_dur = round(end_sec - start_sec, 3)
+    if raw_dur <= 0.1:
+        return []
+    ffmpeg = _find_binary("ffmpeg")
+    proc = subprocess.run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-ss",
+            f"{start_sec:.3f}",
+            "-t",
+            f"{raw_dur:.3f}",
+            "-i",
+            str(src_path),
+            "-vf",
+            f"scdet=t={threshold}",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    cuts: list[tuple[float, float]] = []
+    for line in proc.stderr.splitlines():
+        m = re.search(r"lavfi\.scd\.score:\s*([0-9.]+),\s*lavfi\.scd\.time:\s*([0-9.]+)", line)
+        if m:
+            score = float(m.group(1))
+            t_rel = float(m.group(2))
+            if 0.0 < t_rel < raw_dur:
+                cuts.append((round(t_rel, 4), round(score, 3)))
+    cuts.sort(key=lambda item: item[0])
+    return cuts
+
+
+def compute_sanitized_bounds(
+    start_sec: float,
+    end_sec: float,
+    cuts: list[tuple[float, float]],
+    *,
+    edge_window_sec: float = DEFAULT_EDGE_WINDOW_SEC,
+    safety_pad_sec: float = DEFAULT_EDGE_SAFETY_PAD_SEC,
+    min_dur_sec: float = DEFAULT_EDGE_MIN_DUR_SEC,
+    mid_cut_threshold: float = DEFAULT_MID_CUT_THRESHOLD,
+) -> tuple[float, float, dict]:
+    """Trim stray boundary flash frames (and isolate the longest clean scene) using detected cuts.
+
+    Prevents clips from opening or closing with 1-5 frames of a different raw scene/take.
+    """
+    raw_dur = end_sec - start_sec
+    meta = {
+        "trimmed": False,
+        "original_start_sec": round(start_sec, 3),
+        "original_end_sec": round(end_sec, 3),
+        "detected_cuts": cuts,
+    }
+    if not cuts or raw_dur <= min_dur_sec:
+        return round(start_sec, 3), round(end_sec, 3), meta
+
+    new_start = start_sec
+    new_end = end_sec
+
+    lead_limit = min(edge_window_sec, raw_dur * 0.35)
+    trail_limit = max(raw_dur - edge_window_sec, raw_dur * 0.65)
+
+    lead_cuts = [t for t, _ in cuts if 0.0 < t <= lead_limit]
+    trail_cuts = [t for t, _ in cuts if trail_limit <= t < raw_dur]
+    mid_cuts = [t for t, score in cuts if lead_limit < t < trail_limit and score >= mid_cut_threshold]
+
+    if lead_cuts:
+        cand_start = start_sec + max(lead_cuts) + safety_pad_sec
+        if new_end - cand_start >= min_dur_sec:
+            new_start = cand_start
+
+    if trail_cuts:
+        cand_end = start_sec + min(trail_cuts) - safety_pad_sec
+        if cand_end - new_start >= min_dur_sec:
+            new_end = cand_end
+
+    # If an internal scene cut still falls inside the trimmed window, pick the longest clean span
+    interior_abs = sorted(
+        start_sec + t for t in mid_cuts if (new_start + 0.05) < (start_sec + t) < (new_end - 0.05)
+    )
+    if interior_abs:
+        boundaries = [new_start] + interior_abs + [new_end]
+        best_span: tuple[float, float] | None = None
+        for i in range(len(boundaries) - 1):
+            seg_s = boundaries[i] + (safety_pad_sec if i > 0 else 0.0)
+            seg_e = boundaries[i + 1] - (safety_pad_sec if i < len(boundaries) - 2 else 0.0)
+            if seg_e - seg_s >= min_dur_sec:
+                if best_span is None or (seg_e - seg_s) > (best_span[1] - best_span[0]):
+                    best_span = (seg_s, seg_e)
+        if best_span is not None:
+            new_start, new_end = best_span
+
+    new_start = round(new_start, 3)
+    new_end = round(new_end, 3)
+    meta["trimmed"] = (new_start != round(start_sec, 3)) or (new_end != round(end_sec, 3))
+    return new_start, new_end, meta
+
+
+def sanitize_clip_bounds(
+    src_path: Path,
+    start_sec: float,
+    end_sec: float,
+    *,
+    threshold: float = DEFAULT_EDGE_GUARD_THRESHOLD,
+    edge_window_sec: float = DEFAULT_EDGE_WINDOW_SEC,
+    safety_pad_sec: float = DEFAULT_EDGE_SAFETY_PAD_SEC,
+    min_dur_sec: float = DEFAULT_EDGE_MIN_DUR_SEC,
+) -> tuple[float, float, dict]:
+    """Detect internal scene cuts in [start_sec, end_sec] and return flash-frame-free bounds."""
+    cuts = detect_internal_scene_cuts(src_path, start_sec, end_sec, threshold=threshold)
+    return compute_sanitized_bounds(
+        start_sec,
+        end_sec,
+        cuts,
+        edge_window_sec=edge_window_sec,
+        safety_pad_sec=safety_pad_sec,
+        min_dur_sec=min_dur_sec,
+    )
 
 
 def build_zoom_expression(
@@ -642,6 +782,7 @@ def render_plan(
     fast_zoom_max: float = DEFAULT_FAST_ZOOM_MAX,
     fps: int = 30,
     overwrite: bool = False,
+    edge_guard: bool = True,
 ) -> dict:
     preset = STYLE_PRESETS[style] if style else None
     eff_pace = preset["pace"] if preset else pace
@@ -666,9 +807,12 @@ def render_plan(
     source_map = _load_source_map(plan, analysis_path)
     wdir = work_dir or (Path("temp") / f"render_{output_path.stem}")
     wdir.mkdir(parents=True, exist_ok=True)
+    for stale in wdir.glob("clip_*.mp4"):
+        stale.unlink(missing_ok=True)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     audio_present_cache: dict[Path, bool] = {}
+    edge_guard_cache: dict[tuple[Path, float, float], tuple[float, float, dict]] = {}
     resolved_clips: list[dict] = []
     clip_paths: list[Path] = []
     clip_durs: list[float] = []
@@ -692,6 +836,17 @@ def render_plan(
             )
         if src_path not in audio_present_cache:
             audio_present_cache[src_path] = probe_stream_info(src_path)["has_audio"]
+
+        if edge_guard:
+            cache_key = (src_path, cfg["start_sec"], cfg["end_sec"])
+            if cache_key not in edge_guard_cache:
+                edge_guard_cache[cache_key] = sanitize_clip_bounds(
+                    src_path, cfg["start_sec"], cfg["end_sec"]
+                )
+            clean_s, clean_e, guard_meta = edge_guard_cache[cache_key]
+            cfg["start_sec"] = clean_s
+            cfg["end_sec"] = clean_e
+            cfg["edge_guard"] = guard_meta
 
         raw_dur = round(cfg["end_sec"] - cfg["start_sec"], 3)
         vmode = cfg.get("velocity_mode", "constant")
@@ -956,6 +1111,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fast-zoom", type=float, default=DEFAULT_FAST_ZOOM_MAX, help="Peak zoom factor for fast-in/out easing")
     parser.add_argument("--screenshots-dir", type=Path, default=None, help="Directory for per-scene screenshots")
     parser.add_argument("--final-analysis", type=Path, default=None, help="Output path for final-video-analysis.json")
+    parser.add_argument("--no-edge-guard", action="store_true", help="Disable automatic leading/trailing flash-frame scene-cut trimming")
     parser.add_argument("--overwrite", action="store_true", help="Overwrite existing output files")
     args = parser.parse_args(argv)
 
@@ -972,6 +1128,7 @@ def main(argv: list[str] | None = None) -> int:
             fast_speed=args.fast_speed,
             fast_zoom_max=args.fast_zoom,
             overwrite=args.overwrite,
+            edge_guard=not args.no_edge_guard,
         )
         print(json.dumps(res, indent=2))
         return 0
@@ -999,6 +1156,7 @@ def main(argv: list[str] | None = None) -> int:
             fast_speed=args.fast_speed,
             fast_zoom_max=args.fast_zoom,
             overwrite=args.overwrite,
+            edge_guard=not args.no_edge_guard,
         )
         results.append(res)
 

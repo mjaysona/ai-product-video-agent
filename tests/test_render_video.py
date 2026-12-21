@@ -108,6 +108,31 @@ class TestRenderVideo(unittest.TestCase):
                     style="account1_slow_v1",
                 )
 
+    def test_compute_sanitized_bounds_trims_leading_and_trailing_flash_frames(self) -> None:
+        # Leading 2-frame flash cut at +0.086s (score 7.38)
+        s1, e1, meta1 = render_video.compute_sanitized_bounds(117.5, 119.1, [(0.086, 7.38)])
+        self.assertTrue(meta1["trimmed"])
+        self.assertAlmostEqual(s1, 117.646, places=3)
+        self.assertAlmostEqual(e1, 119.1, places=3)
+
+        # Trailing 3-frame flash cut at +1.683s in a 1.80s clip (score 9.70)
+        s2, e2, meta2 = render_video.compute_sanitized_bounds(132.0, 133.8, [(1.683, 9.70)])
+        self.assertTrue(meta2["trimmed"])
+        self.assertAlmostEqual(s2, 132.0, places=3)
+        self.assertAlmostEqual(e2, 133.623, places=3)
+
+    def test_compute_sanitized_bounds_ignores_normal_mid_motion_but_splits_hard_mid_cut(self) -> None:
+        # Moderate close-up hand motion at mid-clip (score 5.9 < 15.0) must NOT be split
+        s1, e1, meta1 = render_video.compute_sanitized_bounds(141.4, 143.6, [(0.881, 5.90)])
+        self.assertFalse(meta1["trimmed"])
+        self.assertEqual((s1, e1), (141.4, 143.6))
+
+        # Unmistakable full scene cut in mid-clip (score 24.5 >= 15.0) picks longest clean span
+        s2, e2, meta2 = render_video.compute_sanitized_bounds(10.0, 13.0, [(1.1, 24.5)])
+        self.assertTrue(meta2["trimmed"])
+        self.assertAlmostEqual(s2, 11.16, places=3)
+        self.assertAlmostEqual(e2, 13.0, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -143,6 +143,11 @@ subtitles or captions unless the user explicitly specifies in their instruction 
   clips in source order **except** `account2_fast_v3` (*Velocity & Boomerang Remix*), which
   intentionally sequences shots **non-chronologically** for high-energy remix variety. Always keep
   actions complete and matching the same physical component/take.
+- **Zero boundary flash frames (edge scene-cut guard):** Ensure the first few frames and last few
+  frames of EVERY clip belong to the exact same scene/action as the body of the clip—never let a
+  clip start or end with a 1–5 frame lightning flash of an adjacent raw take. `render_video.py`
+  automatically runs an FFmpeg scene-cut guard on every clip's leading/trailing edge window and
+  trims inward past any stray raw cut before encoding.
 - **Closing look:** End standard/slow/normal videos with `1–3` clean unobstructed closing views
   (final clip `2.0–3.0s` raw/visible).
 

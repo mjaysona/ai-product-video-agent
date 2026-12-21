@@ -72,7 +72,9 @@ cannot establish the answer. Do not approve a plan that depends on invented or u
 Inspect the final video, including each cut and its surrounding frames, and listen/probe audio.
 Compare its order, playback speed/pace, visible actions, framing, zoom/bounce/velocity behavior,
 transitions, captions, and muted/audio state with the plan. Fail for missing or unexpected content,
-failures, cut-off actions, wrong part identity, missing important views, speed `< 1.0x`,
+failures, cut-off actions, **stray boundary flash frames (first few or last few frames of any clip
+belonging to a different raw scene/take and switching in a split second)**, wrong part identity,
+missing important views, speed `< 1.0x`,
 `dissolve`/`pixelize`/slide/smooth transitions, transitions on fast or normal hard-cut styles, fades
 overused on every scene cut, transitions placed between split start/end beats of the same action,
 zoom motion on `account1_slow_v1`, unexpected subtitles/captions, incorrect requested captions, or
