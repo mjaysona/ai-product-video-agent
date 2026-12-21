@@ -255,9 +255,10 @@ the separate **`graphic-designer`** agent (`.agents/agents/graphic-designer.md`,
 `.agents/skills/product-thumbnails/SKILL.md`) right after rendering finishes:
 1. Pass the analyzed source video(s), `scene-analysis.json`, product name, configured TikTok
    account `display_name`s, and target output directory (`output/<product>_thumbnails/`).
-2. `graphic-designer` extracts clean multi-angle raw frames from the footage and runs
-   `generate_thumbnails.py` (`gemini-3.1-flash-image`, `--delay 5`) to produce **3 distinct `9:16`
-   thumbnails per account (9 total)** with:
+2. `graphic-designer` extracts clean multi-angle raw frames from the footage and uses the
+   cost-optimized free-first waterfall (built-in Antigravity `generate_image` at $0 API cost first,
+   falling back to `generate_thumbnails.py` on `gemini-3.1-flash-lite-image` at `1K` + `--skip-existing`
+   or `--batch` ~50%-off mode) to produce **3 distinct `9:16` thumbnails per account (9 total)** with:
    - **Strict 1:1 product scale & proportions** anchored directly to the raw video frames.
    - **Real desk setup retained across all accounts**, adapting female accounts (e.g., **Mary Jane**)
      with **naturally feminine slender hands** and **clean, soft neutral-white background lighting**

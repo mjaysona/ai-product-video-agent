@@ -90,7 +90,7 @@ By default, the agent generates **3 distinct muted videos per account (9 total)*
    - Multiple videos uploaded together are analyzed individually in one `video_analysis.py` run (preserving local window caching) and combined across the edit plans.
 2. **Ask the agent to generate videos:**
    - Default workflow produces all **9 muted account-style videos** (with unique 2–3 clip opening hooks) **plus 9 matching `9:16` thumbnails (3 per account)** automatically delegated to the dedicated **`graphic-designer`** agent.
-   - **`graphic-designer`** (`product-thumbnails` skill + `generate_thumbnails.py`, `gemini-3.1-flash-image`) anchors every thumbnail 1:1 to raw video frames with `85mm f/1.2` creamy bokeh and strong subject pop, retaining the real desk setup for all accounts while adapting female accounts (e.g., **Mary Jane**) with **naturally feminine hands** and **clean white background lighting** (vs warm-amber lighting & male hands for **Armando** / **Jayson**).
+   - **`graphic-designer`** (`product-thumbnails` skill + `generate_thumbnails.py`) uses Antigravity's built-in `generate_image` (**$0** on `GEMINI_API_KEY`) first and falls back to **`gemini-3.1-flash-lite-image`** at **`1K`** (`--skip-existing`, pre-resized `<= 1024px` references, plus optional `--batch` ~50%-off mode), anchoring every thumbnail 1:1 to raw video frames with `85mm f/1.2` creamy bokeh, strong subject pop, and TikTok `display_name` persona styling (naturally feminine hands & clean white lighting for **Mary Jane**; warm-amber lighting & male hands for **Armando** / **Jayson**).
    - Post-render **TikTok draft uploads** include **1 single short, relatable Taglish sentence** matched to each account's `display_name` voice (chill everyday one-liner for male/neutral accounts; light casual chat-message feminine style for female accounts — zero fluff, zero emojis, zero em-dashes) + **5 all-lowercase hashtags** in copyable ` ```text ` blocks.
 3. **Standalone CLI commands:**
    - Analyze footage:
@@ -105,9 +105,10 @@ By default, the agent generates **3 distinct muted videos per account (9 total)*
        --audio mute \
        --output "output/01_Account1_Slow_V1.mp4"
      ```
-   - Generate 9:16 bokeh thumbnails from a batch spec JSON:
+   - Generate 9:16 bokeh thumbnails (`gemini-3.1-flash-lite-image` at `1K`, standard or `--batch` 50%-off):
      ```bash
-     python generate_thumbnails.py "temp/thumbnail_spec.json" --output-dir "output/thumbnails" --delay 5
+     python generate_thumbnails.py "temp/thumbnail_spec.json" --output-dir "output/thumbnails" --skip-existing --delay 5
+     python generate_thumbnails.py "temp/thumbnail_spec.json" --output-dir "output/thumbnails" --skip-existing --batch
      ```
    - Upload a rendered video as a TikTok draft:
      ```bash
