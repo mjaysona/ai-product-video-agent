@@ -195,8 +195,12 @@ def generate_batch(
     aspect_ratio: str = DEFAULT_ASPECT_RATIO,
     overwrite: bool = False,
     only_filenames: Iterable[str] | None = None,
+    delay_sec: float = 5.0,
+    max_retries: int = 3,
 ) -> list[dict]:
     """Generate all thumbnail variants described in spec_path using google-genai."""
+    import time
+
     load_env_file(Path(".env"))
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
@@ -213,6 +217,7 @@ def generate_batch(
     output_dir.mkdir(parents=True, exist_ok=True)
     client = genai.Client(api_key=api_key)
     results: list[dict] = []
+    generated_so_far = 0
 
     for variant in variants:
         filename = variant["filename"]
@@ -242,16 +247,31 @@ def generate_batch(
             contents.append(types.Part.from_bytes(data=rp.read_bytes(), mime_type=mime_type))
         contents.append(prompt)
 
-        response = client.models.generate_content(
-            model=model,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                response_modalities=["IMAGE"],
-                image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
-            ),
-        )
+        if generated_so_far > 0 and delay_sec > 0:
+            time.sleep(delay_sec)
+
+        response = None
+        for attempt in range(1, max_retries + 1):
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        response_modalities=["IMAGE"],
+                        image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
+                    ),
+                )
+                break
+            except Exception as exc:
+                if "429" in str(exc) and attempt < max_retries:
+                    wait = max(15.0, delay_sec * (2 ** attempt))
+                    time.sleep(wait)
+                    continue
+                raise
+
         img_bytes = _extract_image_bytes(response)
         out_path.write_bytes(img_bytes)
+        generated_so_far += 1
         results.append(
             {
                 "filename": filename,
@@ -275,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", required=True, type=Path, help="Output directory for generated thumbnails")
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Gemini image model (default: {DEFAULT_MODEL})")
     parser.add_argument("--aspect-ratio", default=DEFAULT_ASPECT_RATIO, help="Output aspect ratio (default: 9:16)")
+    parser.add_argument("--delay", type=float, default=5.0, help="Seconds to pause between sequential image calls (default: 5.0)")
     parser.add_argument("--only", nargs="*", default=None, help="Optional subset of variant filenames to generate")
     parser.add_argument("--overwrite", action="store_true", help="Overwrite existing output thumbnails")
     args = parser.parse_args(argv)
@@ -286,6 +307,7 @@ def main(argv: list[str] | None = None) -> int:
         aspect_ratio=args.aspect_ratio,
         overwrite=args.overwrite,
         only_filenames=args.only,
+        delay_sec=args.delay,
     )
     print(json.dumps({"generated": results}, indent=2))
     return 0

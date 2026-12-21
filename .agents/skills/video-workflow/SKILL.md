@@ -1,6 +1,6 @@
 ---
 name: video-workflow
-description: Analyze product videos with Gemini, create multi-account muted style plans (3 videos per account across Slow, Fast, and Normal pacing), render reviewed videos, and optionally generate 9:16 bokeh thumbnails.
+description: Analyze product videos with Gemini, create multi-account muted style plans (3 videos per account across Slow, Fast, and Normal pacing with diverse 2-3 clip hooks), render reviewed videos, and delegate 9 matching 9:16 thumbnails to the dedicated graphic-designer agent by default.
 ---
 
 # Product Video Editing Workflow
@@ -11,8 +11,11 @@ You are a video editing agent. Run the Gemini video analyzer once for the suppli
 short timestamped notes to choose clips and create edit plans, then render using `render_video.py`.
 By default, produce **9 muted videos (3 distinct styles × 3 accounts)** tailored for TikTok music
 overlay — **Account 1 (Slow pacing, 1.0x)**, **Account 2 (Fast pacing, 1.5x–2.4x)**, and
-**Account 3 (Normal pacing, 1.0x)** — with **strictly `speed >= 1.0x`**, **100% muted audio**
-(silent stereo AAC track via `anullsrc`), and **no clip cap**.
+**Account 3 (Normal pacing, 1.0x)** — with **distinct 2–3 clip opening hooks**, **strictly
+`speed >= 1.0x`**, **100% muted audio** (silent stereo AAC track via `anullsrc`), and **no clip
+cap**, AND automatically delegate generating **9 matching `9:16` scale-locked bokeh thumbnails
+(3 per account)** to the separate **`graphic-designer`** agent (using the `product-thumbnails`
+skill) unless the user explicitly asks to skip thumbnails.
 
 Independent review via a separate `video-review-agent` (using the `video-review` skill) is
 **skipped by default**. Run the `video-review-agent` checkpoints only if the user selects or
@@ -34,8 +37,9 @@ Report missing credentials, tool failures, and inaccessible footage explicitly.
 ## 1. Analyze the sources
 
 1. Use the supplied sources and instruction. If no instruction is supplied, produce the default
-   **3-account × 3-video muted highlight suite (9 videos total)** covering all distinct product
-   views, angles, and demonstrations supported by the footage.
+   **3-account × 3-video muted highlight suite (9 videos total)** plus **9 matching `9:16`
+   thumbnails (via `graphic-designer`)** covering all distinct product views, angles, and
+   demonstrations supported by the footage.
    - **Multiple videos (batch folder & always combine):** Whenever multiple videos are uploaded or
      supplied at once, create a dedicated subfolder inside `input/` (e.g., `input/batch_<run-id>/`)
      to hold all videos from that upload batch together, and **always combine them into the edited
@@ -52,23 +56,23 @@ Report missing credentials, tool failures, and inaccessible footage explicitly.
      draft upload is prompted **at the end** after the user has reviewed the finished videos):
      - **First prompt overall (`ask_question`):** In one upfront `ask_question` call, ask:
        1. **Production mode** *(whenever not already specified in the user's instruction)*:
-          - **Generate 9 muted account-style videos — 3 per account (Recommended, default)** — renders all 9 signature muted presets (`Account 1 Slow V1–V3`, `Account 2 Fast V1–V3`, `Account 3 Normal V1–V3`), strictly `speed >= 1.0x`, no clip cap, muted audio ready for TikTok songs.
-          - **Generate 3 videos for a single account** — pick Account 1 (Slow), Account 2 (Fast), or Account 3 (Normal).
+          - **Generate 9 muted account-style videos + 9 matching thumbnails (Recommended, default)** — renders all 9 signature muted presets (`Account 1 Slow V1–V3`, `Account 2 Fast V1–V3`, `Account 3 Normal V1–V3`) with unique 2–3 clip hooks, strictly `speed >= 1.0x`, no clip cap, muted audio, plus **9 scale-locked `9:16` bokeh thumbnails (3 per account)** via `graphic-designer`.
+          - **Generate 3 videos + 3 thumbnails for a single account** — pick Account 1 (Slow), Account 2 (Fast), or Account 3 (Normal).
           - **Generate single custom pace video** — `Normal (1.0x)`, `Fast (1.5x)`, or `Both`.
        2. **Other edit preferences:** Ask whether the user wants to **Use default options** for the
-          remaining unspecified settings (`Mute all audio — ready for TikTok songs`, `Skip independent
-          review`, `No captions`, `Always allow all workflow permissions`) — or **Retain earlier
-          preferences** if earlier preferences exist in the conversation — versus **Specify / change
-          preferences**.
+          remaining unspecified settings (`Mute all audio — ready for TikTok songs`, `Generate 9
+          matching thumbnails via graphic-designer`, `Skip independent review`, `No captions`,
+          `Always allow all workflow permissions`) — or **Retain earlier preferences** if earlier
+          preferences exist in the conversation — versus **Specify / change preferences**.
      - **If the user chooses to specify or change preferences:** Immediately follow up in a single
        `ask_question` call asking **only** for the settings not already specified in their instruction:
        1. **Audio mode:**
           - **Mute all audio — ready for TikTok songs (Recommended, default)** — silent stereo AAC track (`anullsrc`), no source audio or added music.
           - **Clean original audio** — retain natural product sound effects and remove background noise (`highpass=f=120,afftdn=nf=-25`).
           - **Retain original audio only** — keep source audio unprocessed.
-       2. **Thumbnails (`generate_thumbnails.py`):**
-          - **Skip thumbnails (default unless requested)**
-          - **Generate 9 matching 9:16 thumbnails (3 per account)** — combines `thumbnail_references/` setup/product shots with multi-angle frames from the analysis using `gemini-3-pro-image` with `f/1.2` creamy bokeh and strong subject pop.
+       2. **Thumbnails (`graphic-designer` agent + `product-thumbnails` skill):**
+          - **Generate 9 matching 9:16 thumbnails (3 per account) via `graphic-designer` (Recommended, default)** — anchored 1:1 to raw video frames with `85mm f/1.2` creamy bokeh, strong subject pop, and TikTok `display_name` persona styling.
+          - **Skip thumbnails** — only if the user explicitly opts out.
        3. **Independent review (`video-review-agent`):**
           - **Skip review (Recommended, default)** — run without `video-review-agent` checkpoints.
           - **Run independent review** — run `video-review-agent` at analysis, planning, and final-output checkpoints.
@@ -235,33 +239,22 @@ Stop and report any FFmpeg or `render_video.py` failure; do not concatenate inco
 Inspect the rendered MP4 metadata (`1080x1920`, `30/1` CFR, duration, audio stream) and scene
 screenshots before presenting results.
 
-## 4. Optional: Generate 9 Matching 9:16 Thumbnails (3 per Account)
+## 4. Generate 9 Matching 9:16 Thumbnails (Default — Delegate to `graphic-designer`)
 
-When the user requests thumbnails (using `thumbnail_references/` and extracted multi-angle product
-frames from the video analysis):
-1. Check configured TikTok account `display_name`s (via `python tiktok_upload.py --list-accounts` or
-   `.env`) so each account's 3 thumbnails match its creator persona.
-2. Extract clean, multi-angle reference frames from the analyzed video(s) covering distinct views
-   (hero front, side/handle, open lid/straw, detail/pour, desk angle).
-3. Run `generate_thumbnails.py` with the extracted raw video frames (and `thumbnail_references/`)
-   to generate **3 distinct `9:16` thumbnail variants per account (9 total)** via
-   `gemini-3.1-flash-image`:
-   - **Strict 1:1 product scale & proportions:** Anchor every thumbnail directly to the raw video
-     frames so the product keeps its **EXACT real-world size, height-to-width ratio, and scale
-     relative to the hand and desk** (never widen, shorten, bloat, or shrink the product, and
-     never invent fake buttons, logos, or mismatched accessories).
-   - **Match creator persona to each TikTok account `display_name`:** Pass `"display_name"`
-     (and/or `"persona": "feminine" | "masculine" | "neutral"`). Retain the **exact same real
-     desk setup and thumbnail rules** for all accounts — for female accounts (e.g., **Mary Jane**),
-     keep the real desk background intact and adjust **only** to **naturally feminine slender
-     hands** (clean natural short nails, realistic skin, no flashy jewelry) and **clean, soft
-     neutral-white background lighting** (no heavy orange cast, no blue tint). For male accounts
-     (e.g., **Armando**, **Jayson**), keep warm-amber minimalist desk lighting and natural
-     masculine hands.
-   - Enforce **strong shallow depth-of-field (`85mm f/1.2` creamy bokeh)** on all blurred-background
-     shots so the background melts smoothly and the **product pops sharply** with crisp micro-contrast
-     and natural edge/rim separation.
-   - Ensure every shot fits the product's real narrative and use-case cleanly.
+Unless the user explicitly opted out of thumbnails, automatically delegate thumbnail generation to
+the separate **`graphic-designer`** agent (`.agents/agents/graphic-designer.md`, following
+`.agents/skills/product-thumbnails/SKILL.md`) right after rendering finishes:
+1. Pass the analyzed source video(s), `scene-analysis.json`, product name, configured TikTok
+   account `display_name`s, and target output directory (`output/<product>_thumbnails/`).
+2. `graphic-designer` extracts clean multi-angle raw frames from the footage and runs
+   `generate_thumbnails.py` (`gemini-3.1-flash-image`, `--delay 5`) to produce **3 distinct `9:16`
+   thumbnails per account (9 total)** with:
+   - **Strict 1:1 product scale & proportions** anchored directly to the raw video frames.
+   - **Real desk setup retained across all accounts**, adapting female accounts (e.g., **Mary Jane**)
+     with **naturally feminine slender hands** and **clean, soft neutral-white background lighting**
+     (vs warm-amber lighting & natural masculine hands for **Armando** / **Jayson**).
+   - **Creamy `85mm f/1.2` background bokeh** and strong subject pop, plus mandatory visual QA
+     before delivery (and Drive upload into a `Thumbnails` subfolder when delivering to Drive).
 
 ## 5. User review & TikTok draft upload (post-render two-step prompt)
 
