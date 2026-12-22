@@ -256,15 +256,18 @@ the separate **`graphic-designer`** agent (`.agents/agents/graphic-designer.md`,
 1. Pass the analyzed source video(s), `scene-analysis.json`, product name, configured TikTok
    account `display_name`s, and target output directory (`output/<product>_thumbnails/`).
 2. `graphic-designer` extracts clean multi-angle raw frames, **locally pre-crops every reference
-   frame tightly around the product (~65–80% of the 9:16 width)** and inspects the cropped contact
-   sheet first, then uses the cost-optimized free-first waterfall (built-in Antigravity
-   `generate_image` at $0 API cost first; if Tier 1 hits its rolling quota, **STOP and prompt the
-   user** with the cooldown timer asking whether to wait for free Tier 1 quota or switch to paid
-   Tier 2 `generate_thumbnails.py` on `gemini-3.1-flash-lite-image` at `1K` + `--skip-existing`
-   or `--batch` ~50%-off mode — never silently switch to paid API) to produce **3 distinct `9:16`
-   thumbnails per account (9 total)** with:
-   - **Tight product-focused framing (~65–80% width) & strict 1:1 product scale** anchored directly
-     to the pre-cropped raw video frames (no distant wide shots).
+   frame tightly and dead-centered on the product's own bounding box (`x = 50%, y = 50%` inside
+   TikTok's `3:4` profile-grid safe zone, ~65–80% frame width)** and verifies alignment with a
+   crosshair QA sheet (`python generate_thumbnails.py --qa-sheet ...`) first, then uses the
+   cost-optimized free-first waterfall (built-in Antigravity `generate_image` at $0 API cost first;
+   if Tier 1 hits its rolling quota, **STOP and prompt the user** with the cooldown timer asking
+   whether to wait for free Tier 1 quota or switch to paid Tier 2 `generate_thumbnails.py` on
+   `gemini-3.1-flash-lite-image` at `1K` + `--skip-existing` or `--batch` ~50%-off mode — never
+   silently switch to paid API) to produce **3 distinct `9:16` thumbnails per account (9 total)**
+   with:
+   - **Dead-centered (`x = 50%, y = 50%`), tight product-focused framing (~65–80% width) & strict
+     1:1 product scale** anchored directly to the pre-cropped raw video frames (no distant wide
+     shots or off-center drift).
    - **Real desk setup retained across all accounts**, adapting female accounts (e.g., **Mary Jane**)
      with **naturally feminine slender hands** and **clean, soft neutral-white background lighting**
      (vs warm-amber lighting & natural masculine hands for **Armando** / **Jayson**).

@@ -27,6 +27,8 @@ class TestGenerateThumbnails(unittest.TestCase):
             enhance_bokeh=True,
         )
         self.assertIn("9:16", prompt)
+        self.assertIn("x=50%, y=50%", prompt)
+        self.assertIn("3:4 profile-grid", prompt)
         self.assertIn("65-80%", prompt)
         self.assertIn("EXACT 1:1 product size", prompt)
         self.assertIn("dust specks", prompt)
@@ -196,6 +198,27 @@ class TestGenerateThumbnails(unittest.TestCase):
             self.assertLess(cleaned.getpixel((16, 16))[0], 50)
             # Large highlight region must remain untouched
             self.assertGreater(cleaned.getpixel((44, 44))[0], 220)
+
+    def test_render_centering_qa_sheet_draws_guides(self) -> None:
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            imgs = []
+            for i in range(2):
+                p = d / f"thumb_{i}.jpg"
+                Image.new("RGB", (180, 320), (30, 30, 30)).save(p)
+                imgs.append(p)
+            qa_path = d / "qa.jpg"
+            res = generate_thumbnails.render_centering_qa_sheet(imgs, qa_path, cols=2, tile_width=180, tile_height=320)
+            self.assertTrue(qa_path.exists())
+            self.assertEqual(res["count"], 2)
+            self.assertEqual(res["grid"], "1x2")
+            out = Image.open(qa_path).convert("RGB")
+            # Center pixel of tile 0 should have cyan crosshair overlay (blue/green >> red)
+            r, g, b = out.getpixel((90, 160))
+            self.assertGreater(b, r + 50)
+            self.assertGreater(g, r + 50)
 
 
 if __name__ == "__main__":

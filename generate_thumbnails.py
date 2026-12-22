@@ -31,13 +31,15 @@ BOKEH_DIRECTIVE = (
     "strong subject pop."
 )
 FIDELITY_DIRECTIVE = (
-    "Frame the product tightly as the unmistakable hero (filling ~65-80% of the 9:16 "
-    "frame width as shown in the cropped reference frame). Preserve the EXACT 1:1 "
-    "product size, height-to-width proportions, geometry, scale relative to the hand "
-    "and desk, finish, color, and branding shown in the raw video frames—do NOT widen, "
-    "shorten, bloat, or shrink the product. Do not invent extra buttons, logos, text, "
-    "watermarks, or mismatched accessories. Keep the composition clean, vertical 9:16, "
-    "and true to the product's real use case."
+    "Frame the product tightly and DEAD-CENTERED horizontally and vertically "
+    "(x=50%, y=50%) inside both the 9:16 frame and TikTok's 3:4 profile-grid center "
+    "safe zone (filling ~65-80% of the frame width as the unmistakable hero—never "
+    "leave the product off to one side or clipped near the bottom edge). Preserve "
+    "the EXACT 1:1 product size, height-to-width proportions, geometry, scale "
+    "relative to the hand and desk, finish, color, and branding shown in the raw "
+    "video frames—do NOT widen, shorten, bloat, or shrink the product. Do not invent "
+    "extra buttons, logos, text, watermarks, or mismatched accessories. Keep the "
+    "composition clean, vertical 9:16, and true to the product's real use case."
 )
 CLEANUP_DIRECTIVE = (
     "Remove all visible dust specks, white lint, fuzz, fingerprints, smudges, and stray "
@@ -718,11 +720,59 @@ def clean_surface_dust(
     }
 
 
+def render_centering_qa_sheet(
+    image_paths: list[Path],
+    output_path: Path,
+    *,
+    cols: int = 3,
+    tile_width: int = 324,
+    tile_height: int = 576,
+    gap: int = 8,
+) -> dict:
+    """Render a QA contact sheet overlaying a cyan (50%, 50%) crosshair and yellow 3:4 TikTok profile-grid box."""
+    from PIL import Image, ImageDraw
+
+    if not image_paths:
+        raise ValueError("image_paths must contain at least one image.")
+    cols = max(1, min(cols, len(image_paths)))
+    rows = (len(image_paths) + cols - 1) // cols
+    sheet = Image.new(
+        "RGB",
+        (cols * tile_width + (cols - 1) * gap, rows * tile_height + (rows - 1) * gap),
+        (18, 18, 18),
+    )
+
+    grid_h = int(round(tile_width * 4 / 3))
+    y0 = max(0, (tile_height - grid_h) // 2)
+    y1 = min(tile_height - 1, y0 + grid_h)
+
+    for idx, img_path in enumerate(image_paths):
+        tile = Image.open(img_path).convert("RGB").resize((tile_width, tile_height), Image.LANCZOS)
+        draw = ImageDraw.Draw(tile, "RGBA")
+        # Cyan dead-center crosshair (x=50%, y=50%)
+        draw.line([(tile_width // 2, 0), (tile_width // 2, tile_height)], fill=(0, 235, 255, 195), width=2)
+        draw.line([(0, tile_height // 2), (tile_width, tile_height // 2)], fill=(0, 235, 255, 195), width=2)
+        # Yellow 3:4 TikTok profile-grid center safe crop box
+        draw.rectangle([2, y0, tile_width - 3, y1], outline=(255, 220, 40, 210), width=3)
+        r, c = divmod(idx, cols)
+        sheet.paste(tile, (c * (tile_width + gap), r * (tile_height + gap)))
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    save_kwargs = {"quality": 92} if output_path.suffix.lower() in {".jpg", ".jpeg"} else {}
+    sheet.save(output_path, **save_kwargs)
+    return {
+        "output_path": str(output_path),
+        "count": len(image_paths),
+        "grid": f"{rows}x{cols}",
+        "size": f"{sheet.size[0]}x{sheet.size[1]}",
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Generate 9:16 vertical product thumbnails (3 per account) using "
-            "gemini-3.1-flash-lite-image at 1K (plus optional --batch 50%-off mode and --clean-dust)."
+            "gemini-3.1-flash-lite-image at 1K (plus --batch 50%-off, --clean-dust, and --qa-sheet)."
         )
     )
     parser.add_argument("spec", nargs="?", type=Path, default=None, help="Path to thumbnail batch spec JSON")
@@ -754,7 +804,29 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Run local $0 Pillow dust/lint removal on an image file or directory of JPG/PNG thumbnails",
     )
+    parser.add_argument(
+        "--qa-sheet",
+        type=Path,
+        default=None,
+        help="Build a centering QA contact sheet (cyan 50%/50% crosshair + yellow 3:4 TikTok grid) from a directory of images",
+    )
+    parser.add_argument(
+        "--qa-output",
+        type=Path,
+        default=None,
+        help="Output image path for --qa-sheet (default: <qa-sheet>/centering_qa_sheet.jpg)",
+    )
     args = parser.parse_args(argv)
+
+    if args.qa_sheet is not None:
+        src = args.qa_sheet
+        files = [src] if src.is_file() else sorted(
+            p for p in src.iterdir()
+            if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png"} and "qa_sheet" not in p.name.lower()
+        )
+        qa_out = args.qa_output or ((src.parent if src.is_file() else src) / "centering_qa_sheet.jpg")
+        print(json.dumps(render_centering_qa_sheet(files, qa_out), indent=2))
+        return 0
 
     if args.clean_dust is not None:
         target = args.clean_dust
@@ -769,7 +841,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.output_dir is None:
-        parser.error("--output-dir is required unless --clean-dust is used in-place.")
+        parser.error("--output-dir is required unless --clean-dust or --qa-sheet is used.")
 
     if args.batch_poll:
         out = poll_batch_job(
@@ -783,7 +855,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.spec is None:
-        parser.error("spec is required unless --batch-poll or --clean-dust is specified.")
+        parser.error("spec is required unless --batch-poll, --clean-dust, or --qa-sheet is specified.")
 
     out = generate_batch(
         spec_path=args.spec,
