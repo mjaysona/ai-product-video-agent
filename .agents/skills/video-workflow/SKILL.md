@@ -269,8 +269,36 @@ the separate **`graphic-designer`** agent (`.agents/agents/graphic-designer.md`,
      with **naturally feminine slender hands** and **clean, soft neutral-white background lighting**
      (vs warm-amber lighting & natural masculine hands for **Armando** / **Jayson**).
    - **Creamy `85mm f/1.2` background bokeh**, strong subject pop, and **spotless dust/lint/smudge
-     removal** (in prompts + optional local Python/Pillow speck cleanup at $0), plus mandatory visual
-     QA before delivery (and Drive upload into a `Thumbnails` subfolder when delivering to Drive).
+     removal** (in prompts + optional local Python/Pillow speck cleanup at $0 via `--clean-dust`),
+     plus mandatory visual QA before delivery.
+
+## 4.5. Google Drive Delivery Layout (Source Product Folder Root)
+
+Whenever delivering finished videos and thumbnails to Google Drive, ALWAYS place both output folders
+as **siblings directly inside the source product folder that was used** (never dump them outside the
+product folder, and NEVER nest `Thumbnails/` inside the 9-videos folder):
+
+```text
+<Source Product Folder>/           # e.g. Omega Tumbler Gray/
+├── <raw source videos...>
+├── 9 Styles/                      # the 9 rendered videos folder
+└── Thumbnails/                    # sibling directly in the source product root (NOT inside 9 Styles/)
+```
+
+Use [`upload_to_drive.py`](../../../upload_to_drive.py) to enforce this layout and update existing
+files in-place without duplicates:
+
+```bash
+python upload_to_drive.py \
+  --product-folder-id "<SOURCE_PRODUCT_FOLDER_ID>" \
+  --videos-dir "output/<product>_9styles" \
+  --thumbnails-dir "output/<product>_thumbnails"
+```
+
+- If `gdrive` returns permission denied on a pre-existing subfolder (due to Google Drive's
+  `drive.file` OAuth scope), **stop and inform the user** with the exact folder link so they can
+  grant access / attach that source product folder in Project Resources (only use `--allow-fallback
+  --fallback-root-id <ROOT_ID> --product-name "<Name>"` if the user approves a fallback).
 
 ## 5. User review & TikTok draft upload (post-render two-step prompt)
 

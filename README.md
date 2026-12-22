@@ -111,6 +111,13 @@ By default, the agent generates **3 distinct muted videos per account (9 total)*
      python generate_thumbnails.py "temp/thumbnail_spec.json" --output-dir "output/thumbnails" --skip-existing --batch
      python generate_thumbnails.py --clean-dust "output/thumbnails"
      ```
+   - Upload rendered videos and thumbnails into the source Google Drive product folder as sibling folders (`<Source Product Folder>/9 Styles/` and `<Source Product Folder>/Thumbnails/`):
+     ```bash
+     python upload_to_drive.py \
+       --product-folder-id "<SOURCE_PRODUCT_FOLDER_ID>" \
+       --videos-dir "output/<product>_9styles" \
+       --thumbnails-dir "output/<product>_thumbnails"
+     ```
    - Upload a rendered video as a TikTok draft:
      ```bash
      python tiktok_upload.py "output/01_Account1_Slow_V1.mp4" --account 1
