@@ -133,6 +133,20 @@ class TestRenderVideo(unittest.TestCase):
         self.assertAlmostEqual(s2, 11.16, places=3)
         self.assertAlmostEqual(e2, 13.0, places=3)
 
+    def test_compute_sanitized_bounds_slides_short_clip_past_early_jump_cut(self) -> None:
+        # Mirrors the 121.6-122.8s short clip with a raw empty-to-product jump cut at +0.47s (122.07s):
+        # remaining span (0.67s) is < 0.80s, so with max_source_sec provided it slides cleanly past the cut!
+        s, e, meta = render_video.compute_sanitized_bounds(
+            121.6,
+            122.8,
+            [(0.47, 22.0)],
+            max_source_sec=220.0,
+        )
+        self.assertTrue(meta["trimmed"])
+        self.assertAlmostEqual(s, 122.13, places=3)
+        self.assertAlmostEqual(e, 123.33, places=3)
+        self.assertGreaterEqual(e - s, 0.80)
+
     def test_resolve_video_encoder_cpu_nvenc_and_auto(self) -> None:
         from unittest import mock
 

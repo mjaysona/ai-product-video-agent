@@ -158,6 +158,64 @@ class TestUploadToDrive(unittest.TestCase):
             self.assertEqual(res["videos"]["parent_folder_id"], "id_Omega_Tumbler_Gray")
             self.assertEqual(res["thumbnails"]["parent_folder_id"], "id_Omega_Tumbler_Gray")
 
+    def test_configure_colab_notebook_and_stage_colab_job(self) -> None:
+        import json
+        import shutil
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            nb_copy = root / "colab_pipeline.ipynb"
+            shutil.copyfile(upload_to_drive.DEFAULT_COLAB_NOTEBOOK_PATH, nb_copy)
+
+            plans_dir = root / "plans"
+            plans_dir.mkdir()
+            (plans_dir / "01_Armando_Slow_V1.json").write_text('{"clips": []}', encoding="utf-8")
+            analysis_file = root / "scene-analysis.json"
+            analysis_file.write_text('{"videos": []}', encoding="utf-8")
+            crops_dir = root / "crops"
+            crops_dir.mkdir()
+            (crops_dir / "01_Armando_Thumb_V1.jpg").write_bytes(b"jpg")
+
+            calls: list[list[str]] = []
+
+            def fake_run(args: list[str], *, expect_json: bool = False):
+                calls.append(args)
+                if args[:2] == ["readonly", "ls"]:
+                    return []
+                if args[:2] == ["mutate", "mkdir"]:
+                    return {"id": f"id_{args[2].replace(' ', '_')}"}
+                if args[:2] == ["mutate", "upload"]:
+                    return {"id": f"file_{Path(args[2]).name}"}
+                if args[:2] == ["mutate", "update"]:
+                    return ""
+                raise AssertionError(f"Unexpected gdrive call: {args}")
+
+            with mock.patch.object(upload_to_drive, "_run_gdrive", side_effect=fake_run):
+                res = upload_to_drive.stage_colab_job(
+                    staging_root_id="ROOT_ID",
+                    product_name="Sun Shades 01",
+                    plans_dir=plans_dir,
+                    analysis_file=analysis_file,
+                    thumb_crops_dir=crops_dir,
+                    videos_out_subfolder="9 Styles",
+                    notebook_path=nb_copy,
+                    colab_notebook_id="NOTEBOOK_DRIVE_ID",
+                )
+
+            self.assertEqual(res["mode"], "stage_colab")
+            self.assertEqual(res["plans_folder_override"], "Sun Shades 01 - Colab Job/plans")
+            self.assertEqual(res["thumbs_crop_folder_override"], "Sun Shades 01 - Colab Job/thumb_crops")
+            self.assertEqual(res["colab_notebook_url"], "https://colab.research.google.com/drive/NOTEBOOK_DRIVE_ID")
+            self.assertTrue(any(c[:3] == ["mutate", "update", "NOTEBOOK_DRIVE_ID"] for c in calls))
+
+            nb = json.loads(nb_copy.read_text(encoding="utf-8"))
+            cfg_src = "".join(nb["cells"][1]["source"])
+            self.assertIn('PRODUCT_FOLDER_NAME = "Sun Shades 01"', cfg_src)
+            self.assertIn('PLANS_FOLDER_OVERRIDE = "Sun Shades 01 - Colab Job/plans"', cfg_src)
+            self.assertIn('THUMBS_CROP_FOLDER_OVERRIDE = "Sun Shades 01 - Colab Job/thumb_crops"', cfg_src)
+            self.assertIn("RUN_RENDER_VIDEOS = True", cfg_src)
+            self.assertIn("RUN_GPU_THUMBNAILS = True", cfg_src)
+
 
 if __name__ == "__main__":
     unittest.main()

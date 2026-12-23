@@ -241,17 +241,175 @@ def upload_product_outputs(
     return summary
 
 
+DEFAULT_COLAB_NOTEBOOK_PATH = Path(__file__).resolve().parent / "colab_pipeline.ipynb"
+JSON_EXTENSIONS = {".json"}
+
+
+def configure_colab_notebook(
+    notebook_path: Path,
+    *,
+    product_folder_name: str,
+    plans_folder_override: str = "",
+    thumbs_crop_folder_override: str = "",
+    videos_out_subfolder: str = DEFAULT_VIDEOS_FOLDER_NAME,
+    run_render_videos: bool = True,
+    run_gpu_thumbnails: bool = True,
+    auto_shutdown_gpu: bool = True,
+    github_branch: str | None = None,
+) -> Path:
+    """Update Cell 1 #@param configuration fields in colab_pipeline.ipynb cleanly."""
+    nb = json.loads(notebook_path.read_text(encoding="utf-8"))
+    replacements: dict[str, str] = {
+        "PRODUCT_FOLDER_NAME": f'PRODUCT_FOLDER_NAME = {json.dumps(product_folder_name)} #@param {{type:"string"}}\n',
+        "PLANS_FOLDER_OVERRIDE": f'PLANS_FOLDER_OVERRIDE = {json.dumps(plans_folder_override)} #@param {{type:"string"}}\n',
+        "THUMBS_CROP_FOLDER_OVERRIDE": f'THUMBS_CROP_FOLDER_OVERRIDE = {json.dumps(thumbs_crop_folder_override)} #@param {{type:"string"}}\n',
+        "VIDEOS_OUT_SUBFOLDER": f'VIDEOS_OUT_SUBFOLDER = {json.dumps(videos_out_subfolder)} #@param {{type:"string"}}\n',
+        "RUN_RENDER_VIDEOS": f'RUN_RENDER_VIDEOS = {bool(run_render_videos)} #@param {{type:"boolean"}}\n',
+        "RUN_GPU_THUMBNAILS": f'RUN_GPU_THUMBNAILS = {bool(run_gpu_thumbnails)} #@param {{type:"boolean"}}\n',
+        "AUTO_SHUTDOWN_GPU": f'AUTO_SHUTDOWN_GPU = {bool(auto_shutdown_gpu)} #@param {{type:"boolean"}}',
+    }
+    if github_branch is not None:
+        replacements["GITHUB_BRANCH"] = f'GITHUB_BRANCH = {json.dumps(github_branch)} #@param {{type:"string"}}\n'
+
+    config_cell = None
+    for cell in nb.get("cells", []):
+        if cell.get("cell_type") == "code" and any("PRODUCT_FOLDER_NAME" in line for line in cell.get("source", [])):
+            config_cell = cell
+            break
+    if config_cell is None:
+        raise ValueError(f"Could not locate Configuration cell in {notebook_path}")
+
+    new_source: list[str] = []
+    seen: set[str] = set()
+    for line in config_cell["source"]:
+        matched_key = None
+        for key in replacements:
+            if line.lstrip().startswith(f"{key} ="):
+                matched_key = key
+                break
+        if matched_key is not None:
+            val = replacements[matched_key]
+            # Keep trailing newline consistent with original cell lines
+            if line.endswith("\n") and not val.endswith("\n"):
+                val += "\n"
+            elif not line.endswith("\n") and val.endswith("\n"):
+                val = val.rstrip("\n")
+            new_source.append(val)
+            seen.add(matched_key)
+        else:
+            new_source.append(line)
+
+    config_cell["source"] = new_source
+    notebook_path.write_text(json.dumps(nb, indent=2) + "\n", encoding="utf-8")
+    return notebook_path
+
+
+def stage_colab_job(
+    *,
+    staging_root_id: str,
+    product_name: str,
+    plans_dir: Path | None = None,
+    analysis_file: Path | None = None,
+    thumb_crops_dir: Path | None = None,
+    staging_folder_name: str | None = None,
+    videos_out_subfolder: str = DEFAULT_VIDEOS_FOLDER_NAME,
+    notebook_path: Path = DEFAULT_COLAB_NOTEBOOK_PATH,
+    colab_notebook_id: str | None = None,
+    auto_shutdown_gpu: bool = True,
+    update_existing: bool = True,
+) -> dict:
+    """Stage plan JSONs, scene-analysis.json, and optional thumb crops to Drive & update Colab notebook."""
+    if plans_dir is None and thumb_crops_dir is None:
+        raise ValueError("Provide at least one of plans_dir or thumb_crops_dir for --stage-colab.")
+
+    job_folder_name = (staging_folder_name or f"{product_name} - Colab Job").strip()
+    job_folder_id = ensure_subfolder(staging_root_id, job_folder_name)
+
+    plans_override = ""
+    uploaded_plans: list[dict] = []
+    if plans_dir is not None:
+        plans_drive_id = ensure_subfolder(job_folder_id, "plans")
+        uploaded_plans = upload_directory_files(
+            plans_dir,
+            plans_drive_id,
+            allowed_extensions=JSON_EXTENSIONS,
+            update_existing=update_existing,
+        )
+        if analysis_file is not None:
+            if not analysis_file.is_file():
+                raise FileNotFoundError(f"Analysis file not found: {analysis_file}")
+            existing_entries = list_folder_entries(plans_drive_id) if update_existing else []
+            existing = find_child_by_name(existing_entries, analysis_file.name, folder_only=False) if update_existing else None
+            if existing and existing.get("id"):
+                fid = str(existing["id"])
+                _run_gdrive(["mutate", "update", fid, str(analysis_file)])
+                uploaded_plans.append({"name": analysis_file.name, "id": fid, "action": "updated"})
+            else:
+                resp = _run_gdrive(["mutate", "upload", str(analysis_file), "--parent", plans_drive_id], expect_json=True)
+                fid = str(resp.get("id", "")) if isinstance(resp, dict) else ""
+                uploaded_plans.append({"name": analysis_file.name, "id": fid, "action": "uploaded"})
+        plans_override = f"{job_folder_name}/plans"
+
+    thumbs_override = ""
+    uploaded_crops: list[dict] = []
+    if thumb_crops_dir is not None:
+        crops_drive_id = ensure_subfolder(job_folder_id, "thumb_crops")
+        uploaded_crops = upload_directory_files(
+            thumb_crops_dir,
+            crops_drive_id,
+            allowed_extensions=IMAGE_EXTENSIONS,
+            update_existing=update_existing,
+        )
+        thumbs_override = f"{job_folder_name}/thumb_crops"
+
+    configure_colab_notebook(
+        notebook_path,
+        product_folder_name=product_name,
+        plans_folder_override=plans_override,
+        thumbs_crop_folder_override=thumbs_override,
+        videos_out_subfolder=videos_out_subfolder,
+        run_render_videos=plans_dir is not None,
+        run_gpu_thumbnails=thumb_crops_dir is not None,
+        auto_shutdown_gpu=auto_shutdown_gpu,
+    )
+
+    notebook_url = None
+    if colab_notebook_id:
+        _run_gdrive(["mutate", "update", colab_notebook_id, str(notebook_path)])
+        notebook_url = f"https://colab.research.google.com/drive/{colab_notebook_id}"
+
+    return {
+        "mode": "stage_colab",
+        "product_name": product_name,
+        "staging_folder_name": job_folder_name,
+        "staging_folder_id": job_folder_id,
+        "plans_folder_override": plans_override,
+        "thumbs_crop_folder_override": thumbs_override,
+        "videos_out_subfolder": videos_out_subfolder,
+        "plans_files": uploaded_plans,
+        "thumb_crop_files": uploaded_crops,
+        "colab_notebook_id": colab_notebook_id,
+        "colab_notebook_url": notebook_url,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Upload rendered 9-style videos and thumbnails as sibling folders directly inside "
-            "the source Google Drive product folder (<SourceFolder>/9 Styles and <SourceFolder>/Thumbnails)."
+            "the source Google Drive product folder (<SourceFolder>/9 Styles and <SourceFolder>/Thumbnails), "
+            "or stage plans/crops and configure colab_pipeline.ipynb for a 1-click Google Colab GPU run."
         )
     )
     parser.add_argument(
+        "--stage-colab",
+        action="store_true",
+        help="Stage plans/scene-analysis/thumb crops to Drive and pre-configure colab_pipeline.ipynb",
+    )
+    parser.add_argument(
         "--product-folder-id",
-        required=True,
-        help="Google Drive folder ID of the source product folder that was used (e.g. Omega Tumbler Gray)",
+        default=None,
+        help="Google Drive folder ID of the source product folder that was used (required unless --stage-colab)",
     )
     parser.add_argument("--videos-dir", type=Path, default=None, help="Local directory containing rendered .mp4 videos")
     parser.add_argument("--thumbnails-dir", type=Path, default=None, help="Local directory containing generated thumbnails")
@@ -273,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--product-name",
         default=None,
-        help="Product folder name to create under --fallback-root-id when --allow-fallback is used",
+        help="Product folder name (for --allow-fallback or --stage-colab)",
     )
     parser.add_argument(
         "--allow-fallback",
@@ -281,11 +439,62 @@ def main(argv: list[str] | None = None) -> int:
         help="Allow falling back to <fallback-root-id>/<product-name>/ if gdrive lacks write access to --product-folder-id",
     )
     parser.add_argument(
+        "--staging-root-id",
+        default=None,
+        help="Writable Drive Product Videos root folder ID for --stage-colab",
+    )
+    parser.add_argument(
+        "--staging-folder-name",
+        default=None,
+        help="Optional custom staging subfolder name under --staging-root-id for --stage-colab",
+    )
+    parser.add_argument("--plans-dir", type=Path, default=None, help="Local directory of plan JSONs for --stage-colab")
+    parser.add_argument("--analysis-file", type=Path, default=None, help="Local scene-analysis.json for --stage-colab")
+    parser.add_argument("--thumb-crops-dir", type=Path, default=None, help="Local dead-centered 9:16 crop folder for --stage-colab")
+    parser.add_argument(
+        "--notebook-path",
+        type=Path,
+        default=DEFAULT_COLAB_NOTEBOOK_PATH,
+        help="Path to local colab_pipeline.ipynb to configure for --stage-colab",
+    )
+    parser.add_argument(
+        "--colab-notebook-id",
+        default=None,
+        help="Drive file ID of colab_pipeline.ipynb to update in-place after staging",
+    )
+    parser.add_argument(
+        "--no-auto-shutdown",
+        action="store_true",
+        help="Set AUTO_SHUTDOWN_GPU=False in colab_pipeline.ipynb when using --stage-colab",
+    )
+    parser.add_argument(
         "--no-update-existing",
         action="store_true",
         help="Always create new Drive files instead of updating matching filenames in-place",
     )
     args = parser.parse_args(argv)
+
+    if args.stage_colab:
+        if not args.staging_root_id or not args.product_name:
+            parser.error("--stage-colab requires --staging-root-id and --product-name.")
+        result = stage_colab_job(
+            staging_root_id=args.staging_root_id,
+            product_name=args.product_name,
+            plans_dir=args.plans_dir,
+            analysis_file=args.analysis_file,
+            thumb_crops_dir=args.thumb_crops_dir,
+            staging_folder_name=args.staging_folder_name,
+            videos_out_subfolder=args.videos_folder_name,
+            notebook_path=args.notebook_path,
+            colab_notebook_id=args.colab_notebook_id,
+            auto_shutdown_gpu=not args.no_auto_shutdown,
+            update_existing=not args.no_update_existing,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+
+    if not args.product_folder_id:
+        parser.error("--product-folder-id is required unless --stage-colab is set.")
 
     result = upload_product_outputs(
         product_folder_id=args.product_folder_id,

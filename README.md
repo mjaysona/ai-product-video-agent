@@ -114,8 +114,17 @@ By default, the agent generates **3 distinct muted videos per account (9 total)*
      python generate_thumbnails.py --clean-dust "output/thumbnails"
      python colab_gpu_thumbnails.py --input-dir "temp/thumb_crops" --output-dir "output/thumbnails"
      ```
-   - **Google Colab GPU 1-Click Pipeline ([`colab_pipeline.ipynb`](colab_pipeline.ipynb)):** Open in Google Colab with a T4 or L4 GPU (included with Google AI Pro's 200 monthly CCUs), set `PRODUCT_FOLDER_NAME`, and click **Runtime → Run all** to render all 9 videos via `h264_nvenc`, enhance thumbnails with GPU optical bokeh + dust cleanup, save `9 Styles/` and `Thumbnails/` directly inside `Product Videos/<Product>/`, and auto-disconnect (`runtime.unassign()`) so zero idle compute units are burned. *(On Antigravity Desktop, connect Google's Colab CLI / MCP for fully automated chat-driven GPU runs.)*
-   - Upload rendered videos and thumbnails into the source Google Drive product folder as sibling folders (`<Source Product Folder>/9 Styles/` and `<Source Product Folder>/Thumbnails/`):
+   - **Google Colab GPU 1-Click Pipeline ([`colab_pipeline.ipynb`](colab_pipeline.ipynb)):** At the start of every run, the agent prompts whether to render here on the cloud VM (hands-free, best for 1–3 quick tests) or via **Google Colab GPU** (~2–3× faster for full 9-video + 9-thumbnail batches using Google AI Pro's 200 monthly CCUs). When Colab is chosen, stage plans + crops and pre-configure the notebook in one command, then open Colab (`Runtime → Change runtime type → T4 GPU` or `L4 GPU`) and click **Runtime → Run all** (ignore any harmless `"Saving failed"` notebook-log autosave banner; MP4s/thumbnails write directly to `Product Videos/<Product>/9 Styles/` and `Thumbnails/`, and `runtime.unassign()` disconnects automatically so zero idle compute units are burned):
+     ```bash
+     python upload_to_drive.py --stage-colab \
+       --staging-root-id "<DRIVE_PRODUCT_VIDEOS_ROOT_ID>" \
+       --product-name "Omega Tumbler Green" \
+       --plans-dir "temp/plans" \
+       --analysis-file "output/scene_screenshots/run-id/scene-analysis.json" \
+       --thumb-crops-dir "temp/thumb_src_product" \
+       --colab-notebook-id "<DRIVE_COLAB_NOTEBOOK_FILE_ID>"
+     ```
+   - Upload locally rendered videos and thumbnails into the source Google Drive product folder as sibling folders (`<Source Product Folder>/9 Styles/` and `<Source Product Folder>/Thumbnails/`):
      ```bash
      python upload_to_drive.py \
        --product-folder-id "<SOURCE_PRODUCT_FOLDER_ID>" \

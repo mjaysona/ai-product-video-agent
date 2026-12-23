@@ -290,10 +290,12 @@ def compute_sanitized_bounds(
     safety_pad_sec: float = DEFAULT_EDGE_SAFETY_PAD_SEC,
     min_dur_sec: float = DEFAULT_EDGE_MIN_DUR_SEC,
     mid_cut_threshold: float = DEFAULT_MID_CUT_THRESHOLD,
+    max_source_sec: float | None = None,
 ) -> tuple[float, float, dict]:
     """Trim stray boundary flash frames (and isolate the longest clean scene) using detected cuts.
 
-    Prevents clips from opening or closing with 1-5 frames of a different raw scene/take.
+    Prevents clips from opening or closing with 1-5 frames of a different raw scene/take, and
+    slides short clips cleanly past an early internal jump cut when `max_source_sec` allows.
     """
     raw_dur = end_sec - start_sec
     meta = {
@@ -319,6 +321,11 @@ def compute_sanitized_bounds(
         cand_start = start_sec + max(lead_cuts) + safety_pad_sec
         if new_end - cand_start >= min_dur_sec:
             new_start = cand_start
+        elif max_source_sec is not None:
+            slid_end = min(float(max_source_sec), cand_start + raw_dur)
+            if slid_end - cand_start >= min_dur_sec:
+                new_start = cand_start
+                new_end = slid_end
 
     if trail_cuts:
         cand_end = start_sec + min(trail_cuts) - safety_pad_sec
@@ -326,6 +333,7 @@ def compute_sanitized_bounds(
             new_end = cand_end
 
     # If an internal scene cut still falls inside the trimmed window, pick the longest clean span
+    # (or slide forward past an early cut in short clips when max_source_sec allows).
     interior_abs = sorted(
         start_sec + t for t in mid_cuts if (new_start + 0.05) < (start_sec + t) < (new_end - 0.05)
     )
@@ -340,6 +348,11 @@ def compute_sanitized_bounds(
                     best_span = (seg_s, seg_e)
         if best_span is not None:
             new_start, new_end = best_span
+        elif max_source_sec is not None:
+            cand_start = interior_abs[-1] + safety_pad_sec
+            slid_end = min(float(max_source_sec), cand_start + raw_dur)
+            if slid_end - cand_start >= min_dur_sec:
+                new_start, new_end = cand_start, slid_end
 
     new_start = round(new_start, 3)
     new_end = round(new_end, 3)
@@ -356,6 +369,7 @@ def sanitize_clip_bounds(
     edge_window_sec: float = DEFAULT_EDGE_WINDOW_SEC,
     safety_pad_sec: float = DEFAULT_EDGE_SAFETY_PAD_SEC,
     min_dur_sec: float = DEFAULT_EDGE_MIN_DUR_SEC,
+    max_source_sec: float | None = None,
 ) -> tuple[float, float, dict]:
     """Detect internal scene cuts in [start_sec, end_sec] and return flash-frame-free bounds."""
     cuts = detect_internal_scene_cuts(src_path, start_sec, end_sec, threshold=threshold)
@@ -366,6 +380,7 @@ def sanitize_clip_bounds(
         edge_window_sec=edge_window_sec,
         safety_pad_sec=safety_pad_sec,
         min_dur_sec=min_dur_sec,
+        max_source_sec=max_source_sec,
     )
 
 
@@ -900,7 +915,7 @@ def render_plan(
         stale.unlink(missing_ok=True)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    audio_present_cache: dict[Path, bool] = {}
+    src_info_cache: dict[Path, dict] = {}
     edge_guard_cache: dict[tuple[Path, float, float], tuple[float, float, dict]] = {}
     resolved_clips: list[dict] = []
     clip_paths: list[Path] = []
@@ -923,14 +938,17 @@ def render_plan(
             raise FileNotFoundError(
                 f"Source video for clip {idx + 1} (video_id={cfg['video_id']}) not found: {src_path}"
             )
-        if src_path not in audio_present_cache:
-            audio_present_cache[src_path] = probe_stream_info(src_path)["has_audio"]
+        if src_path not in src_info_cache:
+            src_info_cache[src_path] = probe_stream_info(src_path)
 
         if edge_guard:
             cache_key = (src_path, cfg["start_sec"], cfg["end_sec"])
             if cache_key not in edge_guard_cache:
                 edge_guard_cache[cache_key] = sanitize_clip_bounds(
-                    src_path, cfg["start_sec"], cfg["end_sec"]
+                    src_path,
+                    cfg["start_sec"],
+                    cfg["end_sec"],
+                    max_source_sec=src_info_cache[src_path].get("duration_sec") or None,
                 )
             clean_s, clean_e, guard_meta = edge_guard_cache[cache_key]
             cfg["start_sec"] = clean_s
@@ -940,7 +958,7 @@ def render_plan(
         raw_dur = round(cfg["end_sec"] - cfg["start_sec"], 3)
         vmode = cfg.get("velocity_mode", "constant")
         clip_out = wdir / f"clip_{idx + 1:04d}.mp4"
-        has_src_audio = audio_present_cache[src_path] and eff_audio != "mute" and vmode == "constant"
+        has_src_audio = src_info_cache[src_path]["has_audio"] and eff_audio != "mute" and vmode == "constant"
 
         if vmode == "ramp_down_boomerang":
             fc, out_dur = build_boomerang_filter_complex(

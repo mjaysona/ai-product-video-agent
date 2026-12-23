@@ -55,11 +55,14 @@ Report missing credentials, tool failures, and inaccessible footage explicitly.
      specified, skip prompting altogether). Ask **upfront** before starting analysis (note: TikTok
      draft upload is prompted **at the end** after the user has reviewed the finished videos):
      - **First prompt overall (`ask_question`):** In one upfront `ask_question` call, ask:
-       1. **Production mode** *(whenever not already specified in the user's instruction)*:
-          - **Generate 9 muted account-style videos + 9 matching thumbnails (Recommended, default)** — renders all 9 signature muted presets (`Account 1 Slow V1–V3`, `Account 2 Fast V1–V3`, `Account 3 Normal V1–V3`) with unique 2–3 clip hooks, strictly `speed >= 1.0x`, no clip cap, muted audio, plus **9 scale-locked `9:16` bokeh thumbnails (3 per account)** via `graphic-designer`.
+       1. **Execution mode — Google Colab GPU vs. Cloud VM** *(whenever not already specified in the user's instruction)*:
+          - **Use Google Colab GPU — `colab_pipeline.ipynb` (Recommended for full 9-video + 9-thumbnail batches)** — I analyze the footage, build & validate all edit plans (and dead-centered thumbnail crops), stage them to Drive via `upload_to_drive.py --stage-colab`, and update `colab_pipeline.ipynb` in-place so you click **`Runtime → Run all`** once on a T4/L4 GPU (`h264_nvenc` ~2–3× faster + ~30s BiRefNet GPU bokeh thumbnails at \$0 API cost, written directly into `<Product>/9 Styles/` & `<Product>/Thumbnails/`, with auto-shutdown via `runtime.unassign()`).
+          - **Run here on Cloud VM (Hands-free — best for quick 1–3 video tests)** — renders directly here on CPU (`libx264`) and generates thumbnails via free Tier 1 `generate_image` without needing to open a Colab tab (switch apps freely).
+       2. **Production mode** *(whenever not already specified in the user's instruction)*:
+          - **Generate 9 muted account-style videos + 9 matching thumbnails (Recommended, default)** — renders all 9 signature muted presets (`Account 1 Slow V1–V3`, `Account 2 Fast V1–V3`, `Account 3 Normal V1–V3`) with unique 1–3 clip hooks (2 ideal, never ugly/unboxing), mid-entry quick actions (zero empty frames), strictly `speed >= 1.0x`, no clip cap, muted audio, plus **9 dead-centered scale-locked `9:16` bokeh thumbnails (3 per account)** via `graphic-designer`.
           - **Generate 3 videos + 3 thumbnails for a single account** — pick Account 1 (Slow), Account 2 (Fast), or Account 3 (Normal).
           - **Generate single custom pace video** — `Normal (1.0x)`, `Fast (1.5x)`, or `Both`.
-       2. **Other edit preferences:** Ask whether the user wants to **Use default options** for the
+       3. **Other edit preferences:** Ask whether the user wants to **Use default options** for the
           remaining unspecified settings (`Mute all audio — ready for TikTok songs`, `Generate 9
           matching thumbnails via graphic-designer`, `Skip independent review`, `No captions`,
           `Always allow all workflow permissions`) — or **Retain earlier preferences** if earlier
@@ -341,13 +344,28 @@ python upload_to_drive.py \
   `drive.file` OAuth scope), **stop and inform the user** with the exact folder link so they can
   grant access / attach that source product folder in Project Resources (only use `--allow-fallback
   --fallback-root-id <ROOT_ID> --product-name "<Name>"` if the user approves a fallback).
-- **Google Colab GPU Acceleration (`colab_pipeline.ipynb` + `--hwaccel auto`):** When the user wants
-  faster GPU rendering (~1.5–3 min via NVIDIA `h264_nvenc`), $0 optical GPU bokeh thumbnails
-  (`colab_gpu_thumbnails.py`), or direct native write access to pre-existing Drive subfolders
-  without `drive.file` prompts, export the 9 plan JSONs + `scene-analysis.json` (into
-  `<Product>/plans/`) and dead-centered reference crops (into `<Product>/thumb_crops/`) and run
-  [`colab_pipeline.ipynb`](../../../colab_pipeline.ipynb) on a Colab T4/L4 GPU (auto-disconnects via
-  `runtime.unassign()` when finished so zero idle CCUs are burned).
+- **Google Colab GPU Acceleration (`colab_pipeline.ipynb` + `--stage-colab` + `--hwaccel auto`):**
+  When the user chooses **Google Colab GPU** at the start of the run (recommended for full 9-video +
+  9-thumbnail batches: ~2–3× faster via NVIDIA `h264_nvenc`, ~30s $0 optical GPU bokeh thumbnails
+  via `colab_gpu_thumbnails.py`, and direct native write access to pre-existing Drive subfolders
+  without `drive.file` prompts):
+  1. Analyze footage, validate every edit plan with `render_video.validate_style_plan()`, and prepare
+     dead-centered `9:16` thumbnail crops (when thumbnails are enabled).
+  2. Stage plans + `scene-analysis.json` (+ optional `thumb_crops/`) and update `colab_pipeline.ipynb`
+     in-place on Drive in one command:
+     ```bash
+     python upload_to_drive.py --stage-colab \
+       --staging-root-id "<DRIVE_PRODUCT_VIDEOS_ROOT_ID>" \
+       --product-name "<Product Folder Name>" \
+       --plans-dir "temp/<product>_plans" \
+       --analysis-file "output/scene_screenshots/<run-id>/scene-analysis.json" \
+       --thumb-crops-dir "temp/thumb_src_<product>" \
+       --colab-notebook-id "<DRIVE_COLAB_NOTEBOOK_FILE_ID>"
+     ```
+  3. Share the actionable `Colab GPU Pipeline Notebook` link card and instruct the user:
+     - Select **`Runtime → Change runtime type → T4 GPU`** (or **`L4 GPU`**) — Google removed the manual `Background execution` checkbox, so GPU type is the only setting needed.
+     - Click **`Runtime → Run all`** (approve Drive mount when prompted).
+     - **Harmless UI notices:** Any `"Saving failed"` banner at the top only applies to notebook log autosave (rendered MP4s and thumbnails still write directly to `Product Videos/<Product>/9 Styles/` & `Thumbnails/`). On mobile, switching apps may briefly flash `"Runtime disconnected"` and automatically reconnect/continue on return; once finished, Cell 6 intentionally disconnects via `runtime.unassign()` so zero idle CCUs are burned.
 
 ## 5. User review & TikTok draft upload (post-render two-step prompt)
 
