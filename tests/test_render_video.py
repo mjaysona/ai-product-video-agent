@@ -157,6 +157,43 @@ class TestRenderVideo(unittest.TestCase):
         with self.assertRaises(ValueError):
             render_video.resolve_video_encoder("vulkan")
 
+    def test_validate_style_plan_enforces_v1_durations_and_v3_reverses(self) -> None:
+        # Account 1 V1 & Account 3 V1 require strictly 0.8-1.2s clips
+        valid_v1 = [
+            {"start_sec": 0.0, "end_sec": 0.8},
+            {"start_sec": 2.0, "end_sec": 3.0},
+            {"start_sec": 5.0, "end_sec": 6.2},
+        ]
+        self.assertEqual(render_video.validate_style_plan(valid_v1, "account1_slow_v1"), [])
+        self.assertEqual(render_video.validate_style_plan(valid_v1, "account3_normal_v1"), [])
+
+        bad_v1 = [
+            {"start_sec": 0.0, "end_sec": 0.5},  # too short
+            {"start_sec": 2.0, "end_sec": 4.5},  # too long
+        ]
+        errs_a1 = render_video.validate_style_plan(bad_v1, "account1_slow_v1")
+        errs_a3 = render_video.validate_style_plan(bad_v1, "account3_normal_v1")
+        self.assertEqual(len(errs_a1), 2)
+        self.assertEqual(len(errs_a3), 2)
+
+        # Account 2 V3 requires at least 3 reverse-playback ('ramp_down_boomerang') clips
+        only_one_rev = [
+            {"start_sec": 0.0, "end_sec": 2.5, "velocity_mode": "ramp_up"},
+            {"start_sec": 3.0, "end_sec": 5.5, "velocity_mode": "ramp_down_boomerang"},
+            {"start_sec": 6.0, "end_sec": 8.0, "velocity_mode": "flash_clean"},
+        ]
+        errs_v3 = render_video.validate_style_plan(only_one_rev, "account2_fast_v3")
+        self.assertEqual(len(errs_v3), 1)
+        self.assertIn("at least 3", errs_v3[0])
+
+        three_revs = [
+            {"start_sec": 0.0, "end_sec": 2.5, "velocity_mode": "ramp_down_boomerang"},
+            {"start_sec": 3.0, "end_sec": 5.5, "velocity_mode": "ramp_down_boomerang"},
+            {"start_sec": 6.0, "end_sec": 8.5, "velocity_mode": "ramp_down_boomerang"},
+            {"start_sec": 9.0, "end_sec": 11.5, "velocity_mode": "ramp_down"},
+        ]
+        self.assertEqual(render_video.validate_style_plan(three_revs, "account2_fast_v3"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

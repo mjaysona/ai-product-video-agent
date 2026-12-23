@@ -50,17 +50,24 @@ Compare the plan with the notes, user instruction, and any targeted evidence:
   `account3_normal_v1..v3`, or custom `normal`/`fast`/`both`), speed, zoom, transitions, and audio:
   - **Fail** if any clip speed is `< 1.0x`.
   - **Fail** if muted presets include unrequested audio or music.
-  - **Fail** if `account1_slow_v1` applies any zoom animation (must be zero zoom) or if Account 1
-    stretches shaky/active hand-motion clips to `3.0s` (`3.0s` holds are allowed only on still,
-    shake-free shots).
+  - **Fail** if `account1_slow_v1` applies any zoom animation (must be zero zoom), or if ANY clip in
+    `account1_slow_v1` or `account3_normal_v1` falls outside **`0.8–1.2s`**, misses the exact
+    action in an action clip, or includes camera shaking / product enter / product exit inside a
+    no-action static showcase clip. (Quick product entry into frame is allowed and encouraged for
+    explicit action clips!)
+  - **Fail** if Account 1 V2 or V3 stretches shaky/active hand-motion clips to `3.0s` (`3.0s` holds
+    are allowed only on still, shake-free shots).
+  - **Fail** if `account2_fast_v3` has fewer than **`3` (`3–4` expected) reverse-playback
+    (`ramp_down_boomerang`) clips**.
   - **Fail** if `account2_fast_v1..v3` or `account3_normal_v1..v3` include mid-video transitions
     (must be 100% hard cuts).
   - **Fail** if `dissolve`, `pixelize`, or slide/smooth transitions (`slide*`, `smooth*`) are
     planned anywhere.
-  - **Fail** if any opening hook uses unboxing, box flaps, or removing an item from plastic/box,
-    if a hook clip cuts off abruptly before its action completes, if hook clips exceed 3 (1 min,
-    2 ideal, 3 max — do not force 3), or if a multi-video batch reuses the same opening first
-    clip/hook across multiple videos instead of varying hooks.
+  - **Fail** if any opening hook uses an **ugly/poorly composed shot** (e.g., overly zoomed-in ~1/4
+    partial product view like an extreme top-rim pour, poor/dim lighting, or uncentered/awkwardly
+    cropped product), uses unboxing/box flaps/removing from plastic or box, cuts off abruptly before
+    its action completes, exceeds 3 hook clips (1 min, 2 ideal, 3 max — do not force 3), or reuses
+    the same opening first clip/hook across multiple videos instead of varying hooks.
   - **Fail** if captions or subtitles are included when the user did not explicitly request them.
   - Cropping must preserve important product parts, and any requested cue assets must be available.
 

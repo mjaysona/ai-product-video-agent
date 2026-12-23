@@ -52,7 +52,7 @@ DEFAULT_EDGE_MIN_DUR_SEC = 0.80
 STYLE_PRESETS: dict[str, dict] = {
     "account1_slow_v1": {
         "account": "1",
-        "label": "Slow Unboxing Ritual",
+        "label": "Snappy Action & Clean Showcase (0.8-1.2s)",
         "pace": "slow",
         "speed": 1.0,
         "audio_mode": "mute",
@@ -60,6 +60,8 @@ STYLE_PRESETS: dict[str, dict] = {
         "xfade_dur": 0.30,
         "intro_outro_fade": 0.30,
         "zoom_mode": "none",
+        "clip_min_sec": 0.8,
+        "clip_max_sec": 1.2,
     },
     "account1_slow_v2": {
         "account": "1",
@@ -107,7 +109,7 @@ STYLE_PRESETS: dict[str, dict] = {
     },
     "account2_fast_v3": {
         "account": "2",
-        "label": "Velocity & Boomerang Remix",
+        "label": "Velocity & Boomerang Remix (3-4+ Reverses)",
         "pace": "fast",
         "speed": 1.5,
         "audio_mode": "mute",
@@ -115,10 +117,11 @@ STYLE_PRESETS: dict[str, dict] = {
         "xfade_dur": 0.0,
         "intro_outro_fade": 0.0,
         "zoom_mode": "velocity_remix",
+        "min_reverse_clips": 3,
     },
     "account3_normal_v1": {
         "account": "3",
-        "label": "Classic Unboxing-to-Demo",
+        "label": "Snappy Action & Clean Showcase (0.8-1.2s)",
         "pace": "normal",
         "speed": 1.0,
         "audio_mode": "mute",
@@ -126,6 +129,8 @@ STYLE_PRESETS: dict[str, dict] = {
         "xfade_dur": 0.0,
         "intro_outro_fade": 0.0,
         "zoom_mode": "selective_linear",
+        "clip_min_sec": 0.8,
+        "clip_max_sec": 1.2,
     },
     "account3_normal_v2": {
         "account": "3",
@@ -150,6 +155,38 @@ STYLE_PRESETS: dict[str, dict] = {
         "zoom_mode": "selective_settle",
     },
 }
+
+
+def validate_style_plan(clips: list[dict], style: str | None, *, tol: float = 0.02) -> list[str]:
+    """Return a list of style-rule violations for a plan's clips under the given preset."""
+    if not style or style not in STYLE_PRESETS:
+        return []
+    preset = STYLE_PRESETS[style]
+    errors: list[str] = []
+
+    min_dur = preset.get("clip_min_sec")
+    max_dur = preset.get("clip_max_sec")
+    if min_dur is not None or max_dur is not None:
+        for idx, c in enumerate(clips, start=1):
+            dur = round(float(c["end_sec"]) - float(c["start_sec"]), 3)
+            if min_dur is not None and dur < (min_dur - tol):
+                errors.append(
+                    f"Clip #{idx} duration {dur:.2f}s is shorter than {style} minimum {min_dur:.1f}s."
+                )
+            if max_dur is not None and dur > (max_dur + tol):
+                errors.append(
+                    f"Clip #{idx} duration {dur:.2f}s exceeds {style} maximum {max_dur:.1f}s."
+                )
+
+    min_reverses = preset.get("min_reverse_clips")
+    if min_reverses is not None:
+        rev_count = sum(1 for c in clips if c.get("velocity_mode") == "ramp_down_boomerang")
+        if rev_count < min_reverses:
+            errors.append(
+                f"{style} requires at least {min_reverses} reverse-playback ('ramp_down_boomerang') clips, found {rev_count}."
+            )
+
+    return errors
 
 
 def _find_binary(name: str) -> str:

@@ -96,15 +96,20 @@ Report missing credentials, tool failures, and inaccessible footage explicitly.
    frame-accurate or independently verified observations from these notes.
 4. **Recheck & trim (`video-scene-trimming`):** Once `video_analysis.py` returns `scene-analysis.json`,
    recheck it using the `video-scene-trimming` skill:
-   - Strip clumsy leading, trailing, or in-between positioning motion so each kept clip cuts
-     **directly to the settled view or action**, while **preserving intentional showcase angles**.
+   - Strip clumsy leading, trailing, or in-between positioning motion, while **recognizing an
+     immediate entry of the product into frame** (empty frame → product suddenly shown/placed into
+     frame) as a **valid quick action** (great for `0.8–1.2s` clips in Account 1 V1 and Account 3
+     V1), and **preserving intentional showcase angles**.
    - **No clip cap:** Cover **all** distinct camera angles and shot scales (`wide`, `medium`,
      `close-up detail`, `front`, `45°`, `side`, `back`, `top`, `bottom`), only dropping a view as
      `repetitive` when framing and background are **~90% or more the same** (true same-angle retakes).
-   - Keep **every clip `>= 1.0s` visible** (exception: Account 2 V3 ultra-fast flash switches may run
-     `0.7–1.0s` at `2.2x–2.4x`), target **`~1.5–2.5s` on average and `<= 3.0s` by default**.
-   - For **Account 1 (Slow)**: keep active hand-motion clips strictly **`< 3.0s`**, and allow
-     **`3.0s` holds ONLY on still, shake-free, smooth natural shots** with minimal unnecessary movement.
+   - Keep **every clip `>= 1.0s` visible** by default (exceptions: **`account1_slow_v1`** and
+     **`account3_normal_v1`** strictly use **`0.8–1.2s` clips only**, and **`account2_fast_v3`**
+     ultra-fast `"flash_clean"` switches run `0.7–1.0s` at `2.2x–2.4x`), targeting `~1.5–2.5s` on
+     average and `<= 3.0s` for all other presets.
+   - For **Account 1 V2 & V3 (Slow)**: keep active hand-motion clips strictly **`< 3.0s`**, and
+     allow **`3.0s` holds ONLY on still, shake-free, smooth natural shots** with minimal unnecessary
+     movement.
 5. If independent review is enabled, send the notes and instruction to `video-review-agent` for its
    analysis checkpoint and resolve findings before planning.
 
@@ -121,18 +126,28 @@ subtitles or captions unless the user explicitly specifies in their instruction 
 - **No clip cap:** Never artificially limit the clip count on any account or video. Include all
   distinct usable angles and product demonstrations supported by the footage; total duration scales
   naturally with the usable scenes.
+- **Product entry counts as a quick action:** During scene analysis and clip selection across ALL
+  accounts, an empty frame where the product is suddenly and cleanly shown/brought into frame
+  counts as a legitimate **quick action** (do not discard crisp product-entry moments as dead air).
 - **Forbidden transitions (NEVER use):** NEVER use `dissolve`, `pixelize`, or slide/smooth
   transitions (`slideleft`, `slideright`, `slideup`, `slidedown`, `smoothleft`, `smoothright`,
   `smoothup`, `smoothdown`) under any circumstance.
-- **Diverse hooks (`1` min, `2` ideal, `3` max — NEVER box/plastic/unwrapping):**
+- **Diverse, clean hooks (`1` min, `2` ideal, `3` max — NEVER ugly shots, NEVER box/plastic/unwrapping):**
   - Open every video with **`1–3` strong visual hook clips** — **`2` clips is ideal**, **`1` is the
     minimum**, and **`3` is the maximum** (use 3 ONLY when 3 genuinely strong, distinct hooks exist;
-    never force 3 clips). Keep hook clips snappy (`~1.4–2.2s` for Account 1 Slow, `~1.0–1.5s`
-    output for Account 2 Fast, `~1.2–2.0s` for Account 3 Normal).
+    never force 3 clips). Keep hook clips snappy (`0.8–1.2s` for Account 1 V1 & Account 3 V1,
+    `~1.4–2.2s` for Account 1 V2–V3, `~1.0–1.5s` output for Account 2 Fast, `~1.2–2.0s` for
+    Account 3 V2–V3).
+  - **NEVER use ugly or poorly composed shots for hooks:** Strictly forbid unattractive, unclear,
+    or awkwardly framed clips as hooks across ALL accounts — for example, overly zoomed-in partial
+    shots showing only ~1/4 of the product (like an extreme close-up water pour into a tumbler rim
+    where the product itself is barely visible), poor/dim/harsh lighting, or an uncentered /
+    awkwardly cropped product. Every hook clip MUST be well-lit, well-centered, visually appealing,
+    and clearly show the recognizable product.
   - **NEVER use unboxing, box flaps, or removing/unwrapping an item from plastic, bubble wrap, or a
-    box as a hook:** Hooks must ONLY showcase the clean, unwrapped product itself (e.g., water pour,
-    flip-straw pop, lid unscrew/straw reveal, handle carry, collar/logo macro, 304 steel interior,
-    spout snap, or clean settled hero placement).
+    box as a hook:** Hooks must ONLY showcase the clean, unwrapped product itself (e.g., clean wide
+    or medium pour, flip-straw pop, lid unscrew/straw reveal, handle carry, well-lit hero angle,
+    clean product entry into frame, or settled hero placement).
   - **Always complete the action inside every hook clip:** Never cut a hook clip abruptly before a
     physical action finishes (for example, if setting the product onto a coaster/desk, hold until
     the product actually lands and settles cleanly on the surface).
@@ -149,21 +164,31 @@ subtitles or captions unless the user explicitly specifies in their instruction 
   automatically runs an FFmpeg scene-cut guard on every clip's leading/trailing edge window and
   trims inward past any stray raw cut before encoding.
 - **Closing look:** End standard/slow/normal videos with `1–3` clean unobstructed closing views
-  (final clip `2.0–3.0s` raw/visible).
+  (final clip `2.0–3.0s` raw/visible, except `account1_slow_v1` and `account3_normal_v1` which keep
+  every clip strictly `0.8–1.2s`).
 
 ### The 9 Signature Muted Account Style Presets
 
 #### Account 1 — Slow Pacing (for slow/chill TikTok songs, `1.0x`)
-- **Duration & stillness rule:** Active hand-motion clips stay **`< 3.0s`** (`~1.5–2.8s`). **`3.0s`
-  holds are allowed ONLY when there is minimal unnecessary movement** (no shaking, still or smooth
-  natural motion). **No clip cap** — include all usable angles.
-- **`account1_slow_v1` — Slow Unboxing Ritual:** `1.0x`, **zero zoom animation** (`zoom_mode: "none"`),
-  sparing `0.30s` `fade` transitions on major section shifts only (set `"transition_out": "fade"`
-  on select section shifts only, never between split start/end beats).
+- **No clip cap** — include all usable distinct angles.
+- **`account1_slow_v1` — Snappy Action & Clean Showcase (`0.8–1.2s` Clips Only):** `1.0x`, **zero
+  zoom animation** (`zoom_mode: "none"`), sparing `0.30s` `fade` transitions on major section
+  shifts only (set `"transition_out": "fade"` on select section shifts only, never between split
+  start/end beats):
+  - **Strict `0.8–1.2s` clip duration ONLY:** Every single clip in `account1_slow_v1` MUST be
+    **`0.8–1.2s`** long.
+  - **Action clips:** Ensure the exact physical action of the scene is cleanly captured inside that
+    `0.8–1.2s` clip (a prime example is an **immediate product entry into frame** — empty frame →
+    product suddenly shown/brought cleanly into frame).
+  - **No-action / showcase clips:** For scenes without an explicit action (just displaying the
+    product), use ONLY the **consistent, steady part** of that clip — **no camera shaking, no
+    product entering, and no product exiting** during the `0.8–1.2s` window.
 - **`account1_slow_v2` — Aesthetic Lifestyle Mood:** `1.0x`, **no box / skip unboxing**, gentle
   `1.00 ↔ 1.08` cosine breathing zooms (`zoom_mode: "breathing"`), soft `0.30s` section fades.
+  Active hand-motion clips `< 3.0s` (`~1.5–2.8s`); `3.0s` holds ONLY on still, shake-free shots.
 - **`account1_slow_v3` — Close-Up Detail Study:** `1.0x`, macro/detail-led framing, slow
   `1.10 → 1.00` pull-out reveals (`zoom_mode: "pull_out_reveal"`), **100% clean hard cuts**.
+  Active hand-motion clips `< 3.0s` (`~1.5–2.8s`); `3.0s` holds ONLY on still, shake-free shots.
 
 #### Account 2 — Fast Pacing (for upbeat/high-BPM TikTok songs, `1.5x–2.4x`, 100% hard cuts)
 - **Transitions:** Always **100% clean hard cuts** (zero fades/xfades).
@@ -176,10 +201,11 @@ subtitles or captions unless the user explicitly specifies in their instruction 
   ride the final bounce smoothly (`bounce_open`, `drum_fast_slow`, `double_pump`, `drum_slow_fast`,
   `bounce_in_out`, `bounce_close`).
 - **`account2_fast_v3` — Velocity & Boomerang Remix:** **Non-chronological** wild remix (shorter
-  total runtime, high variety of motion). Uses lighter bounce (`1.16x`) mixed with zero-bounce flash
-  cuts, set per clip via `"velocity_mode"`:
+  total runtime, high variety of motion) with **at least 3–4 distinct reverse-playback
+  (`"ramp_down_boomerang"`) scenarios** distributed across the edit (NEVER just 1 reverse clip!).
+  Uses lighter bounce (`1.16x`) mixed with zero-bounce flash cuts, set per clip via `"velocity_mode"`:
   - `"ramp_up"`: smooth quadratic speed ramp (`1.0x → 2.78x`) accelerating into the final bounce at the cut (`velocity_ramp_up`).
-  - `"ramp_down_boomerang"`: 4-part boomerang — eases down to `1.0x` on the first bounce, speeds up forward, reverses playback in the span of the bounce, then reverses forward again (`velocity_boomerang`).
+  - `"ramp_down_boomerang"` (**minimum 3–4 clips per video**): 4-part reverse-playback boomerang — eases down to `1.0x` on the first bounce, speeds up forward, reverses playback in the span of the bounce, then reverses forward again (`velocity_boomerang`). Pick visually dynamic actions (pours, lid flips, handle lifts, product turns/entries, collar clips) so each reverse playback pops!
   - `"flash_clean"`: ultra-fast `0.7–1.0s` clip at `2.2x–2.4x` with **zero zoom/bounce** for immediate snappy switching.
   - `"flash_bounce"`: ultra-fast `~1.0–1.2s` clip with 1–2 quick bounces (`1.16x`).
   - `"ramp_down"`: closing clip catching the previous cut and easing to `1.0x` (`bounce_close`).
@@ -187,8 +213,15 @@ subtitles or captions unless the user explicitly specifies in their instruction 
 #### Account 3 — Normal Pacing (all-rounder for any TikTok song, `1.0x`, 100% hard cuts)
 - **Transitions:** Always **100% clean hard cuts**. Mark static/hero clips with `"is_static": true`
   and active demo clips with `"is_static": false`.
-- **`account3_normal_v1` — Classic Unboxing-to-Demo:** `1.0x`, selective `10%` linear zooms on
-  static/hero shots only (`zoom_mode: "selective_linear"`).
+- **`account3_normal_v1` — Snappy Action & Clean Showcase (`0.8–1.2s` Clips Only):** `1.0x`,
+  selective `10%` linear zooms on static/hero shots only (`zoom_mode: "selective_linear"`), **100%
+  hard cuts**, enforcing the **exact same `0.8–1.2s` clip rule as Account 1 Video 1**:
+  - **Strict `0.8–1.2s` clip duration ONLY:** Every single clip in `account3_normal_v1` MUST be
+    **`0.8–1.2s`** long.
+  - **Action clips:** Capture the exact physical action cleanly inside `0.8–1.2s` (e.g., immediate
+    **product entry into frame** — empty frame → product suddenly shown into frame).
+  - **No-action / showcase clips:** Use ONLY the **consistent, steady middle portion** — **no camera
+    shaking, no product entering, and no product exiting**.
 - **`account3_normal_v2` — Product-First Demo:** `1.0x`, **no box / skip unboxing**, selective
   `1.00 ↔ 1.08` smooth cosine zooms on static/hero shots only (`zoom_mode: "selective_smooth"`).
 - **`account3_normal_v3` — Curated Top-Angles Cut:** `1.0x`, tighter crisp cuts of the strongest

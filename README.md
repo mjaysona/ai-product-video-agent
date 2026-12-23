@@ -67,17 +67,17 @@ Skip this section if you only want local video editing/rendering. To upload draf
 
 ## 9-Style Muted Account Preset Matrix
 
-By default, the agent generates **3 distinct muted videos per account (9 total)** with **varied `1–3` clip opening hooks (`2` ideal, `1` min, `3` max — never box/plastic/unwrapping)**, **strictly `speed >= 1.0x`**, **100% muted stereo AAC output** (ready for adding TikTok songs in-app), **no clip cap**, and **zero forbidden transitions** (`dissolve`, `pixelize`, `slide*`, `smooth*`):
+By default, the agent generates **3 distinct muted videos per account (9 total)** with **varied `1–3` clip opening hooks (`2` ideal, `1` min, `3` max — never ugly/partial/poorly-lit/uncentered shots, never box/plastic/unwrapping)**, **product entry into frame recognized as a quick action**, **strictly `speed >= 1.0x`**, **100% muted stereo AAC output** (ready for adding TikTok songs in-app), **no clip cap**, and **zero forbidden transitions** (`dissolve`, `pixelize`, `slide*`, `smooth*`):
 
 | Account & Pacing | Preset (`--style`) | Label | Key Behavior |
 |---|---|---|---|
-| **Account 1 — Slow** *(for slow/chill TikTok songs, `1.0x`; active clips `<3.0s`, `3.0s` holds only on still/shake-free shots)* | `account1_slow_v1` | Slow Unboxing Ritual | `1.0x`, **zero zoom animation**, sparing `0.30s` section fades |
+| **Account 1 — Slow** *(for slow/chill TikTok songs, `1.0x`; V2–V3 active `<3.0s`, `3.0s` still-only holds)* | `account1_slow_v1` | Snappy Action & Clean Showcase | `1.0x`, **zero zoom**, **`0.8–1.2s` clips ONLY** (exact actions like immediate product entry; no-action clips use steady middle with zero shake/enter/exit), sparing `0.30s` section fades |
 | | `account1_slow_v2` | Aesthetic Lifestyle Mood | `1.0x`, no box, gentle `1.00 ↔ 1.08` cosine breathing, soft `0.30s` fades |
 | | `account1_slow_v3` | Close-Up Detail Study | `1.0x`, macro/detail focus, slow `1.10 → 1.00` pull-out reveals, 100% hard cuts |
 | **Account 2 — Fast** *(for upbeat/high-BPM TikTok songs, `1.5x–2.4x`; 100% hard cuts)* | `account2_fast_v1` | Fast-In/Out Multi-Angle | `1.5x`, alternating `1.00 ↔ 1.14` quintic fast-in/out + settle closing |
 | | `account2_fast_v2` | Zero-Box Beat-Bounce Blitz | `1.5x`, no box, peak-synced `1.00 → 1.22x` drum-beat bounce surging into every cut |
-| | `account2_fast_v3` | Velocity & Boomerang Remix | Non-chronological wild cut, lighter `1.16x` bounce, quadratic `ramp_up`/`ramp_down`, 4-part `ramp_down_boomerang`, `0.7–1.0s` zero-bounce `flash_clean` cuts |
-| **Account 3 — Normal** *(all-rounder for any TikTok song, `1.0x`; 100% hard cuts)* | `account3_normal_v1` | Classic Unboxing-to-Demo | `1.0x`, selective `10%` linear zooms on static/hero shots only |
+| | `account2_fast_v3` | Velocity & Boomerang Remix | Non-chronological wild cut, **at least `3–4` reverse-playback (`ramp_down_boomerang`) clips**, lighter `1.16x` bounce, quadratic `ramp_up`/`ramp_down`, `0.7–1.0s` zero-bounce `flash_clean` cuts |
+| **Account 3 — Normal** *(all-rounder for any TikTok song, `1.0x`; 100% hard cuts)* | `account3_normal_v1` | Snappy Action & Clean Showcase | `1.0x`, **`0.8–1.2s` clips ONLY** (same action/steady-middle rule as Account 1 V1), selective `10%` linear zooms on static/hero shots only |
 | | `account3_normal_v2` | Product-First Demo | `1.0x`, no box, selective `1.00 ↔ 1.08` cosine zooms on static/hero shots only |
 | | `account3_normal_v3` | Curated Top-Angles Cut | `1.0x`, tighter cuts, selective `1.10 → 1.00` ease-out settle on static/hero shots only |
 
