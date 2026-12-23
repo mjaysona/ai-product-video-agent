@@ -53,8 +53,11 @@ Compare the plan with the notes, user instruction, and any targeted evidence:
   - **Fail** if `account1_slow_v1` applies any zoom animation (must be zero zoom), or if ANY clip in
     `account1_slow_v1` or `account3_normal_v1` falls outside **`0.8–1.2s`**, misses the exact
     action in an action clip, or includes camera shaking / product enter / product exit inside a
-    no-action static showcase clip. (Quick product entry into frame is allowed and encouraged for
-    explicit action clips!)
+    no-action static showcase clip.
+  - **Fail** if ANY clip starts with empty product-less frames before the product appears or
+    contains an empty-frame jump cut switching into the product (product-entry action clips MUST
+    start mid-entry right AFTER the product has already entered the frame and is moving smoothly
+    into place).
   - **Fail** if Account 1 V2 or V3 stretches shaky/active hand-motion clips to `3.0s` (`3.0s` holds
     are allowed only on still, shake-free shots).
   - **Fail** if `account2_fast_v3` has fewer than **`3` (`3–4` expected) reverse-playback

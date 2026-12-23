@@ -96,10 +96,12 @@ Report missing credentials, tool failures, and inaccessible footage explicitly.
    frame-accurate or independently verified observations from these notes.
 4. **Recheck & trim (`video-scene-trimming`):** Once `video_analysis.py` returns `scene-analysis.json`,
    recheck it using the `video-scene-trimming` skill:
-   - Strip clumsy leading, trailing, or in-between positioning motion, while **recognizing an
-     immediate entry of the product into frame** (empty frame → product suddenly shown/placed into
-     frame) as a **valid quick action** (great for `0.8–1.2s` clips in Account 1 V1 and Account 3
-     V1), and **preserving intentional showcase angles**.
+   - Strip clumsy leading, trailing, or in-between positioning motion and any empty product-less
+     frames, while **recognizing mid-entry product motion** (starting halfway into the entry **after
+     the product has already entered the frame** and is landing/gliding into place — NEVER starting
+     on empty frames or an empty-to-product jump cut) as a **valid quick action** (great for
+     `0.8–1.2s` clips in Account 1 V1 and Account 3 V1), and **preserving intentional showcase
+     angles**.
    - **No clip cap:** Cover **all** distinct camera angles and shot scales (`wide`, `medium`,
      `close-up detail`, `front`, `45°`, `side`, `back`, `top`, `bottom`), only dropping a view as
      `repetitive` when framing and background are **~90% or more the same** (true same-angle retakes).
@@ -126,9 +128,12 @@ subtitles or captions unless the user explicitly specifies in their instruction 
 - **No clip cap:** Never artificially limit the clip count on any account or video. Include all
   distinct usable angles and product demonstrations supported by the footage; total duration scales
   naturally with the usable scenes.
-- **Product entry counts as a quick action:** During scene analysis and clip selection across ALL
-  accounts, an empty frame where the product is suddenly and cleanly shown/brought into frame
-  counts as a legitimate **quick action** (do not discard crisp product-entry moments as dead air).
+- **Product entry counts as a quick action (start mid-entry — ZERO empty frames):** During scene
+  analysis and clip selection across ALL accounts, a crisp product entry into frame counts as a
+  legitimate **quick action**, **BUT NEVER start on empty frames before the product is shown** (and
+  NEVER allow a clip to start empty and jump-cut to the product). Always trim `start_sec` **halfway
+  into the action right AFTER the product has already entered the frame** and is gliding/landing
+  smoothly into place.
 - **Forbidden transitions (NEVER use):** NEVER use `dissolve`, `pixelize`, or slide/smooth
   transitions (`slideleft`, `slideright`, `slideup`, `slidedown`, `smoothleft`, `smoothright`,
   `smoothup`, `smoothdown`) under any circumstance.
@@ -178,8 +183,8 @@ subtitles or captions unless the user explicitly specifies in their instruction 
   - **Strict `0.8–1.2s` clip duration ONLY:** Every single clip in `account1_slow_v1` MUST be
     **`0.8–1.2s`** long.
   - **Action clips:** Ensure the exact physical action of the scene is cleanly captured inside that
-    `0.8–1.2s` clip (a prime example is an **immediate product entry into frame** — empty frame →
-    product suddenly shown/brought cleanly into frame).
+    `0.8–1.2s` clip (for product entries, start **halfway into the entry right AFTER the product
+    has already entered the frame** and is landing/gliding into place — zero empty frames).
   - **No-action / showcase clips:** For scenes without an explicit action (just displaying the
     product), use ONLY the **consistent, steady part** of that clip — **no camera shaking, no
     product entering, and no product exiting** during the `0.8–1.2s` window.
@@ -218,8 +223,9 @@ subtitles or captions unless the user explicitly specifies in their instruction 
   hard cuts**, enforcing the **exact same `0.8–1.2s` clip rule as Account 1 Video 1**:
   - **Strict `0.8–1.2s` clip duration ONLY:** Every single clip in `account3_normal_v1` MUST be
     **`0.8–1.2s`** long.
-  - **Action clips:** Capture the exact physical action cleanly inside `0.8–1.2s` (e.g., immediate
-    **product entry into frame** — empty frame → product suddenly shown into frame).
+  - **Action clips:** Capture the exact physical action cleanly inside `0.8–1.2s` (for product
+    entries, start **halfway into the entry right AFTER the product is already in frame** — zero
+    empty frames).
   - **No-action / showcase clips:** Use ONLY the **consistent, steady middle portion** — **no camera
     shaking, no product entering, and no product exiting**.
 - **`account3_normal_v2` — Product-First Demo:** `1.0x`, **no box / skip unboxing**, selective
