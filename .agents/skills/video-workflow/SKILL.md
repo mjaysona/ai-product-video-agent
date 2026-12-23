@@ -131,12 +131,14 @@ subtitles or captions unless the user explicitly specifies in their instruction 
 - **No clip cap:** Never artificially limit the clip count on any account or video. Include all
   distinct usable angles and product demonstrations supported by the footage; total duration scales
   naturally with the usable scenes.
-- **Product entry counts as a quick action (start mid-entry — ZERO empty frames):** During scene
-  analysis and clip selection across ALL accounts, a crisp product entry into frame counts as a
-  legitimate **quick action**, **BUT NEVER start on empty frames before the product is shown** (and
-  NEVER allow a clip to start empty and jump-cut to the product). Always trim `start_sec` **halfway
-  into the action right AFTER the product has already entered the frame** and is gliding/landing
-  smoothly into place.
+- **Product entry counts as a quick action (start mid-entry at `1.5x` — ZERO empty frames):**
+  During scene analysis and clip selection across ALL accounts, a crisp product entry into frame
+  counts as a legitimate **quick action**, **BUT NEVER start on empty frames before the product is
+  shown** (and NEVER allow a clip to start empty and jump-cut to the product). Always trim
+  `start_sec` **halfway into the action right AFTER the product has already entered the frame** and
+  is gliding/landing smoothly into place, and render entry shots fast at **`1.5x`** (set
+  `"is_entry": true` or `"speed": 1.5` — e.g., `~1.2–1.8s` raw @ `1.5x` → `0.8–1.2s` output for
+  Account 1 V1 & Account 3 V1).
 - **Forbidden transitions (NEVER use):** NEVER use `dissolve`, `pixelize`, or slide/smooth
   transitions (`slideleft`, `slideright`, `slideup`, `slidedown`, `smoothleft`, `smoothright`,
   `smoothup`, `smoothdown`) under any circumstance.

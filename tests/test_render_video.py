@@ -208,6 +208,20 @@ class TestRenderVideo(unittest.TestCase):
         ]
         self.assertEqual(render_video.validate_style_plan(three_revs, "account2_fast_v3"), [])
 
+    def test_entry_shots_default_to_1_5x_and_pass_v1_output_duration_validation(self) -> None:
+        # 1.50s raw entry shot with is_entry=True resolves to 1.5x -> 1.00s output (valid inside 0.8-1.2s!)
+        entry_clip = {"start_sec": 187.15, "end_sec": 188.65, "is_entry": True}
+        cfg_slow = render_video.resolve_clip_settings(entry_clip, index=0, total=3, style="account1_slow_v1")
+        cfg_norm = render_video.resolve_clip_settings(entry_clip, index=0, total=3, style="account3_normal_v1")
+        self.assertEqual(cfg_slow["speed"], 1.5)
+        self.assertEqual(cfg_norm["speed"], 1.5)
+        self.assertEqual(render_video.validate_style_plan([entry_clip], "account1_slow_v1"), [])
+        self.assertEqual(render_video.validate_style_plan([entry_clip], "account3_normal_v1"), [])
+
+        # Entry shot that is still too long even at 1.5x (3.0s / 1.5 = 2.0s > 1.2s) MUST fail V1 validation
+        too_long_entry = {"start_sec": 10.0, "end_sec": 13.0, "is_entry": True}
+        self.assertEqual(len(render_video.validate_style_plan([too_long_entry], "account1_slow_v1")), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

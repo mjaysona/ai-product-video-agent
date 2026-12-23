@@ -67,11 +67,11 @@ Skip this section if you only want local video editing/rendering. To upload draf
 
 ## 9-Style Muted Account Preset Matrix
 
-By default, the agent generates **3 distinct muted videos per account (9 total)** with **varied `1–3` clip opening hooks (`2` ideal, `1` min, `3` max — never ugly/partial/poorly-lit/uncentered shots, never box/plastic/unwrapping)**, **mid-entry product actions recognized as quick actions (starting after the product is already in frame — zero empty lead-in frames)**, **strictly `speed >= 1.0x`**, **100% muted stereo AAC output** (ready for adding TikTok songs in-app), **no clip cap**, and **zero forbidden transitions** (`dissolve`, `pixelize`, `slide*`, `smooth*`):
+By default, the agent generates **3 distinct muted videos per account (9 total)** with **varied `1–3` clip opening hooks (`2` ideal, `1` min, `3` max — never ugly/partial/poorly-lit/uncentered shots, never box/plastic/unwrapping)**, **fast `1.5x` mid-entry product actions (starting after the product is already in frame — zero empty lead-in frames)**, **strictly `speed >= 1.0x`**, **100% muted stereo AAC output** (ready for adding TikTok songs in-app), **no clip cap**, and **zero forbidden transitions** (`dissolve`, `pixelize`, `slide*`, `smooth*`):
 
 | Account & Pacing | Preset (`--style`) | Label | Key Behavior |
 |---|---|---|---|
-| **Account 1 — Slow** *(for slow/chill TikTok songs, `1.0x`; V2–V3 active `<3.0s`, `3.0s` still-only holds)* | `account1_slow_v1` | Snappy Action & Clean Showcase | `1.0x`, **zero zoom**, **`0.8–1.2s` clips ONLY** (exact actions like mid-entry landing with zero empty frames; no-action clips use steady middle with zero shake/enter/exit), sparing `0.30s` section fades |
+| **Account 1 — Slow** *(for slow/chill TikTok songs, `1.0x`; V2–V3 active `<3.0s`, `3.0s` still-only holds)* | `account1_slow_v1` | Snappy Action & Clean Showcase | `1.0x` (`1.5x` on mid-entry shots), **zero zoom**, **`0.8–1.2s` output clips ONLY** (exact actions; no-action clips use steady middle with zero shake/enter/exit), sparing `0.30s` section fades |
 | | `account1_slow_v2` | Aesthetic Lifestyle Mood | `1.0x`, no box, gentle `1.00 ↔ 1.08` cosine breathing, soft `0.30s` fades |
 | | `account1_slow_v3` | Close-Up Detail Study | `1.0x`, macro/detail focus, slow `1.10 → 1.00` pull-out reveals, 100% hard cuts |
 | **Account 2 — Fast** *(for upbeat/high-BPM TikTok songs, `1.5x–2.4x`; 100% hard cuts)* | `account2_fast_v1` | Fast-In/Out Multi-Angle | `1.5x`, alternating `1.00 ↔ 1.14` quintic fast-in/out + settle closing |

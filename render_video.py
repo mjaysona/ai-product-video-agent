@@ -41,6 +41,7 @@ FORBIDDEN_TRANSITIONS = {
     "smoothdown",
 }
 DEFAULT_FAST_SPEED = 1.5
+DEFAULT_ENTRY_SPEED = 1.5
 DEFAULT_FAST_ZOOM_MAX = 1.14
 DEFAULT_XFADE_DURATION = 0.18
 DEFAULT_EDGE_GUARD_THRESHOLD = 6.5
@@ -167,15 +168,21 @@ def validate_style_plan(clips: list[dict], style: str | None, *, tol: float = 0.
     min_dur = preset.get("clip_min_sec")
     max_dur = preset.get("clip_max_sec")
     if min_dur is not None or max_dur is not None:
+        base_speed = float(preset.get("speed", 1.0))
         for idx, c in enumerate(clips, start=1):
-            dur = round(float(c["end_sec"]) - float(c["start_sec"]), 3)
+            raw_dur = float(c["end_sec"]) - float(c["start_sec"])
+            eff_speed = float(
+                c.get("speed")
+                or (max(base_speed, DEFAULT_ENTRY_SPEED) if c.get("is_entry") else base_speed)
+            )
+            dur = round(raw_dur / max(eff_speed, 1.0), 3)
             if min_dur is not None and dur < (min_dur - tol):
                 errors.append(
-                    f"Clip #{idx} duration {dur:.2f}s is shorter than {style} minimum {min_dur:.1f}s."
+                    f"Clip #{idx} output duration {dur:.2f}s is shorter than {style} minimum {min_dur:.1f}s."
                 )
             if max_dur is not None and dur > (max_dur + tol):
                 errors.append(
-                    f"Clip #{idx} duration {dur:.2f}s exceeds {style} maximum {max_dur:.1f}s."
+                    f"Clip #{idx} output duration {dur:.2f}s exceeds {style} maximum {max_dur:.1f}s."
                 )
 
     min_reverses = preset.get("min_reverse_clips")
@@ -664,6 +671,7 @@ def resolve_clip_settings(
     framing = clip.get("framing") or {}
     is_last = index == total - 1
     is_static = bool(clip.get("is_static", False))
+    is_entry = bool(clip.get("is_entry", False))
     shot_scale = str(clip.get("shot_scale") or "").strip().lower()
     raw_trans = _validate_transition(clip.get("transition_out"), index + 1)
     vmode = "constant"
@@ -672,7 +680,8 @@ def resolve_clip_settings(
         if style not in STYLE_PRESETS:
             raise ValueError(f"Unknown style preset '{style}'. Valid presets: {', '.join(sorted(STYLE_PRESETS))}")
         preset = STYLE_PRESETS[style]
-        speed = float(clip.get("speed") or preset["speed"])
+        base_speed = max(float(preset["speed"]), DEFAULT_ENTRY_SPEED) if is_entry else float(preset["speed"])
+        speed = float(clip.get("speed") or base_speed)
         zmode = preset["zoom_mode"]
         transition_out = raw_trans if preset["transitions"] == "fade" else None
 
@@ -769,7 +778,8 @@ def resolve_clip_settings(
             z0, z1, curve = 1.0, 1.0, "linear"
             vmode = "constant"
     elif pace == "fast":
-        speed = float(clip.get("speed") or fast_speed)
+        base_speed = max(float(fast_speed), DEFAULT_ENTRY_SPEED) if is_entry else float(fast_speed)
+        speed = float(clip.get("speed") or base_speed)
         if is_last:
             z0, z1, curve = fast_zoom_max, 1.0, "fast_in_settle"
         elif index % 2 == 0:
@@ -779,7 +789,8 @@ def resolve_clip_settings(
         transition_out = None
         vmode = "constant"
     else:
-        speed = float(clip.get("speed") or 1.0)
+        base_speed = DEFAULT_ENTRY_SPEED if is_entry else 1.0
+        speed = float(clip.get("speed") or base_speed)
         z0 = float(framing.get("zoom", 1.0))
         z1 = float(framing.get("zoom_end", z0))
         curve = str(framing.get("zoom_curve") or "linear")

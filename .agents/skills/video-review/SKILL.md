@@ -56,8 +56,9 @@ Compare the plan with the notes, user instruction, and any targeted evidence:
     no-action static showcase clip.
   - **Fail** if ANY clip starts with empty product-less frames before the product appears or
     contains an empty-frame jump cut switching into the product (product-entry action clips MUST
-    start mid-entry right AFTER the product has already entered the frame and is moving smoothly
-    into place).
+    start mid-entry right AFTER the product has already entered the frame, run fast at **`1.5x`**
+    via `"is_entry": true` / `"speed": 1.5`, and land cleanly inside `0.8–1.2s` rendered duration
+    for Account 1 V1 & Account 3 V1).
   - **Fail** if Account 1 V2 or V3 stretches shaky/active hand-motion clips to `3.0s` (`3.0s` holds
     are allowed only on still, shake-free shots).
   - **Fail** if `account2_fast_v3` has fewer than **`3` (`3–4` expected) reverse-playback
