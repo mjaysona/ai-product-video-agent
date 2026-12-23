@@ -44,8 +44,9 @@ You are the dedicated `graphic-designer` agent. Whenever a multi-account product
 Always follow this exact order to minimize `GEMINI_API_KEY` spend:
 
 1. **Tier 1 — Built-in Antigravity `generate_image` (First Choice — $0 on `GEMINI_API_KEY`):**
-   - Generate thumbnails using Antigravity's built-in `generate_image` tool first (`AspectRatio: "9:16"`, passing the **tightly zoomed pre-cropped** local reference frames via `ImagePaths`), then copy each saved output into `output/<product>_thumbnails/<filename>.jpg`.
+   - Generate thumbnails using Antigravity's built-in `generate_image` tool first (`AspectRatio: "9:16"`, passing the **tightly zoomed, dead-centered pre-cropped** local reference frames via `ImagePaths`), then copy each saved output into `output/<product>_thumbnails/<filename>.jpg`.
    - This uses your Antigravity session quota at **$0 API cost**.
+   - **Colab GPU Hybrid Option (Google AI Pro 200 monthly CCUs — $0 API cost, no 5h cooldown):** For hands-free and natural-hand shots (typically 7–8 of 9 thumbnails), you can run [`colab_gpu_thumbnails.py`](../../../colab_gpu_thumbnails.py) (or [`colab_pipeline.ipynb`](../../../colab_pipeline.ipynb) on a Colab T4/L4 GPU) to apply **100% pixel-exact BiRefNet foreground segmentation + creamy `f/1.2` optical bokeh + persona desk lighting + dust cleanup + `1080×1920` upscaling**, saving your free Tier 1 `generate_image` quota strictly for the 1–2 generative feminine hand-swap shots (e.g., Mary Jane handheld frames).
    - If existing generated bokeh thumbnails only need a tighter zoom crop or minor dust cleanup, perform that **locally with Python/Pillow at $0** instead of burning generation quota.
 2. **Mandatory User Prompt When Tier 1 Hits Quota (NEVER Auto-Fallback to Paid API):**
    - If `generate_image` fails with quota exhaustion (`RESOURCE_EXHAUSTED` / cooldown window), **STOP immediately** and save all thumbnails generated so far.

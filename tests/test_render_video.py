@@ -133,6 +133,30 @@ class TestRenderVideo(unittest.TestCase):
         self.assertAlmostEqual(s2, 11.16, places=3)
         self.assertAlmostEqual(e2, 13.0, places=3)
 
+    def test_resolve_video_encoder_cpu_nvenc_and_auto(self) -> None:
+        from unittest import mock
+
+        enc_cpu, args_cpu = render_video.resolve_video_encoder("cpu")
+        self.assertEqual(enc_cpu, "libx264")
+        self.assertIn("libx264", args_cpu)
+        self.assertIn("-crf", args_cpu)
+
+        enc_gpu, args_gpu = render_video.resolve_video_encoder("nvenc")
+        self.assertEqual(enc_gpu, "h264_nvenc")
+        self.assertIn("h264_nvenc", args_gpu)
+        self.assertIn("-cq", args_gpu)
+
+        with mock.patch.object(render_video, "detect_nvenc_available", return_value=True):
+            enc_auto_on, _ = render_video.resolve_video_encoder("auto")
+            self.assertEqual(enc_auto_on, "h264_nvenc")
+
+        with mock.patch.object(render_video, "detect_nvenc_available", return_value=False):
+            enc_auto_off, _ = render_video.resolve_video_encoder("auto")
+            self.assertEqual(enc_auto_off, "libx264")
+
+        with self.assertRaises(ValueError):
+            render_video.resolve_video_encoder("vulkan")
+
 
 if __name__ == "__main__":
     unittest.main()

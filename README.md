@@ -97,21 +97,24 @@ By default, the agent generates **3 distinct muted videos per account (9 total)*
      ```bash
      python video_analysis.py "input/product.mp4" --output "output/scene_screenshots/run-id/scene-analysis.json"
      ```
-   - Render an edit plan using any of the 9 account style presets (or `--pace normal|fast|both`):
+   - Render an edit plan using any of the 9 account style presets (CPU `libx264`, NVIDIA GPU `h264_nvenc`, or `--hwaccel auto`):
      ```bash
      python render_video.py "temp/plan_account1_v1.json" \
        --analysis "output/scene_screenshots/run-id/scene-analysis.json" \
        --style account1_slow_v1 \
        --audio mute \
+       --hwaccel auto \
        --output "output/01_Account1_Slow_V1.mp4"
      ```
-   - Generate, QA-check centering, or dust-clean 9:16 bokeh thumbnails (`gemini-3.1-flash-lite-image` at `1K`, `--batch` 50%-off, `$0` `--qa-sheet` crosshair grid, or `$0` `--clean-dust` Pillow pass):
+   - Generate, QA-check centering, dust-clean, or GPU-enhance 9:16 bokeh thumbnails (`gemini-3.1-flash-lite-image` at `1K`, `--batch` 50%-off, `$0` `--qa-sheet` crosshair grid, `$0` `--clean-dust` Pillow pass, or `$0` Colab GPU BiRefNet optical bokeh):
      ```bash
      python generate_thumbnails.py "temp/thumbnail_spec.json" --output-dir "output/thumbnails" --skip-existing --delay 5
      python generate_thumbnails.py "temp/thumbnail_spec.json" --output-dir "output/thumbnails" --skip-existing --batch
      python generate_thumbnails.py --qa-sheet "output/thumbnails"
      python generate_thumbnails.py --clean-dust "output/thumbnails"
+     python colab_gpu_thumbnails.py --input-dir "temp/thumb_crops" --output-dir "output/thumbnails"
      ```
+   - **Google Colab GPU 1-Click Pipeline ([`colab_pipeline.ipynb`](colab_pipeline.ipynb)):** Open in Google Colab with a T4 or L4 GPU (included with Google AI Pro's 200 monthly CCUs), set `PRODUCT_FOLDER_NAME`, and click **Runtime → Run all** to render all 9 videos via `h264_nvenc`, enhance thumbnails with GPU optical bokeh + dust cleanup, save `9 Styles/` and `Thumbnails/` directly inside `Product Videos/<Product>/`, and auto-disconnect (`runtime.unassign()`) so zero idle compute units are burned. *(On Antigravity Desktop, connect Google's Colab CLI / MCP for fully automated chat-driven GPU runs.)*
    - Upload rendered videos and thumbnails into the source Google Drive product folder as sibling folders (`<Source Product Folder>/9 Styles/` and `<Source Product Folder>/Thumbnails/`):
      ```bash
      python upload_to_drive.py \

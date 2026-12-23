@@ -302,6 +302,13 @@ python upload_to_drive.py \
   `drive.file` OAuth scope), **stop and inform the user** with the exact folder link so they can
   grant access / attach that source product folder in Project Resources (only use `--allow-fallback
   --fallback-root-id <ROOT_ID> --product-name "<Name>"` if the user approves a fallback).
+- **Google Colab GPU Acceleration (`colab_pipeline.ipynb` + `--hwaccel auto`):** When the user wants
+  faster GPU rendering (~1.5–3 min via NVIDIA `h264_nvenc`), $0 optical GPU bokeh thumbnails
+  (`colab_gpu_thumbnails.py`), or direct native write access to pre-existing Drive subfolders
+  without `drive.file` prompts, export the 9 plan JSONs + `scene-analysis.json` (into
+  `<Product>/plans/`) and dead-centered reference crops (into `<Product>/thumb_crops/`) and run
+  [`colab_pipeline.ipynb`](../../../colab_pipeline.ipynb) on a Colab T4/L4 GPU (auto-disconnects via
+  `runtime.unassign()` when finished so zero idle CCUs are burned).
 
 ## 5. User review & TikTok draft upload (post-render two-step prompt)
 

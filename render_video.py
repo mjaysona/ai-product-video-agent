@@ -766,6 +766,53 @@ def _load_source_map(plan: dict, analysis_path: Path | None) -> dict[str, Path]:
     return mapping
 
 
+def detect_nvenc_available(ffmpeg: str | None = None) -> bool:
+    """Return True if FFmpeg can actively encode a frame with NVIDIA h264_nvenc on this host."""
+    ffmpeg_bin = ffmpeg or _find_binary("ffmpeg")
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg_bin, "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.05",
+                "-frames:v", "1",
+                "-c:v", "h264_nvenc", "-pix_fmt", "yuv420p",
+                "-f", "null", "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def resolve_video_encoder(
+    hwaccel: str = "cpu",
+    ffmpeg: str | None = None,
+    *,
+    fast_stitch: bool = False,
+) -> tuple[str, list[str]]:
+    """Resolve H.264 FFmpeg encoder name and flags for cpu, nvenc, or auto hardware acceleration."""
+    mode = (hwaccel or "cpu").strip().lower()
+    if mode not in ("cpu", "nvenc", "auto"):
+        raise ValueError(f"Unsupported hwaccel '{hwaccel}'; expected 'cpu', 'nvenc', or 'auto'.")
+
+    use_nvenc = mode == "nvenc" or (mode == "auto" and detect_nvenc_available(ffmpeg))
+    if use_nvenc:
+        preset = "p4" if fast_stitch else "p5"
+        return (
+            "h264_nvenc",
+            ["-c:v", "h264_nvenc", "-preset", preset, "-rc", "vbr", "-cq", "19", "-b:v", "0", "-pix_fmt", "yuv420p"],
+        )
+
+    preset = "fast" if fast_stitch else "medium"
+    return (
+        "libx264",
+        ["-c:v", "libx264", "-preset", preset, "-crf", "19", "-pix_fmt", "yuv420p"],
+    )
+
+
 def render_plan(
     *,
     plan_path: Path,
@@ -783,6 +830,7 @@ def render_plan(
     fps: int = 30,
     overwrite: bool = False,
     edge_guard: bool = True,
+    hwaccel: str = "cpu",
 ) -> dict:
     preset = STYLE_PRESETS[style] if style else None
     eff_pace = preset["pace"] if preset else pace
@@ -799,6 +847,10 @@ def render_plan(
         raise FileExistsError(f"Output file already exists: {output_path}. Pass --overwrite to replace it.")
 
     ffmpeg = _find_binary("ffmpeg")
+    video_encoder, clip_vcodec_args = resolve_video_encoder(hwaccel, ffmpeg, fast_stitch=False)
+    _, stitch_vcodec_args = resolve_video_encoder(
+        "nvenc" if video_encoder == "h264_nvenc" else "cpu", ffmpeg, fast_stitch=True
+    )
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     clips_raw = plan.get("clips") or []
     if not clips_raw:
@@ -867,7 +919,7 @@ def render_plan(
                 "-f", "lavfi", "-t", f"{out_dur + 0.8:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
                 "-filter_complex", fc,
                 "-map", "[vout]", "-map", "1:a:0",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
+                *clip_vcodec_args,
                 "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
                 "-shortest",
                 str(clip_out),
@@ -901,7 +953,7 @@ def render_plan(
                     "-ss", f"{cfg['start_sec']:.3f}", "-t", f"{raw_dur:.3f}", "-i", str(src_path),
                     "-map", "0:v:0", "-map", "0:a:0",
                     "-vf", vf, "-af", af,
-                    "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
+                    *clip_vcodec_args,
                     "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
                     "-shortest",
                     str(clip_out),
@@ -914,7 +966,7 @@ def render_plan(
                     "-f", "lavfi", "-t", f"{out_dur + 0.8:.3f}", "-i", "anullsrc=r=48000:cl=stereo",
                     "-map", "0:v:0", "-map", "1:a:0",
                     "-vf", vf,
-                    "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
+                    *clip_vcodec_args,
                     "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
                     "-shortest",
                     str(clip_out),
@@ -944,7 +996,7 @@ def render_plan(
                 ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
                 "-f", "concat", "-safe", "0", "-i", str(concat_txt),
                 "-vf", f"fps={fps},format=yuv420p",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "19",
+                *stitch_vcodec_args,
                 "-c:a", "copy",
                 "-movflags", "+faststart",
                 str(output_path),
@@ -1049,7 +1101,7 @@ def render_plan(
                 *inputs,
                 "-filter_complex", "".join(fparts),
                 "-map", "[vout]", "-map", "[aout]",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
+                *clip_vcodec_args,
                 "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
                 "-movflags", "+faststart",
                 str(output_path),
@@ -1080,6 +1132,7 @@ def render_plan(
         "style": style,
         "style_label": preset["label"] if preset else None,
         "pace": eff_pace,
+        "video_encoder": video_encoder,
         "output_video": str(output_path),
         "duration_sec": round(final_dur, 3),
         "size_mb": size_mb,
@@ -1111,6 +1164,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fast-zoom", type=float, default=DEFAULT_FAST_ZOOM_MAX, help="Peak zoom factor for fast-in/out easing")
     parser.add_argument("--screenshots-dir", type=Path, default=None, help="Directory for per-scene screenshots")
     parser.add_argument("--final-analysis", type=Path, default=None, help="Output path for final-video-analysis.json")
+    parser.add_argument(
+        "--hwaccel",
+        choices=("cpu", "nvenc", "auto"),
+        default="cpu",
+        help="Video encoder backend: cpu (libx264), nvenc (NVIDIA GPU h264_nvenc), or auto (detect GPU, fallback to cpu)",
+    )
     parser.add_argument("--no-edge-guard", action="store_true", help="Disable automatic leading/trailing flash-frame scene-cut trimming")
     parser.add_argument("--overwrite", action="store_true", help="Overwrite existing output files")
     args = parser.parse_args(argv)
@@ -1129,6 +1188,7 @@ def main(argv: list[str] | None = None) -> int:
             fast_zoom_max=args.fast_zoom,
             overwrite=args.overwrite,
             edge_guard=not args.no_edge_guard,
+            hwaccel=args.hwaccel,
         )
         print(json.dumps(res, indent=2))
         return 0
@@ -1157,6 +1217,7 @@ def main(argv: list[str] | None = None) -> int:
             fast_zoom_max=args.fast_zoom,
             overwrite=args.overwrite,
             edge_guard=not args.no_edge_guard,
+            hwaccel=args.hwaccel,
         )
         results.append(res)
 
