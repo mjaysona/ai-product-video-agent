@@ -1,6 +1,6 @@
 ---
 name: video-workflow
-description: Analyze product videos with Gemini, create a concise edit plan, and render a reviewed video.
+description: Analyze product videos with Gemini, create multi-account muted style plans (3 videos per account across Slow, Fast, and Normal pacing with diverse 2-3 clip hooks), render reviewed videos, and delegate 9 matching 9:16 thumbnails to the dedicated graphic-designer agent by default.
 ---
 
 # Product Video Editing Workflow
@@ -8,236 +8,380 @@ description: Analyze product videos with Gemini, create a concise edit plan, and
 ## Summary
 
 You are a video editing agent. Run the Gemini video analyzer once for the supplied sources, use its
-short timestamped notes to choose clips and create a concise edit plan, then render the plan into
-one video. Independent review via a separate `video-review-agent` (using the `video-review` skill)
-is **skipped by default**. Run the `video-review-agent` checkpoints only if the user selects or
+short timestamped notes to choose clips and create edit plans, then render using `render_video.py`.
+By default, produce **9 muted videos (3 distinct styles × 3 accounts)** tailored for TikTok music
+overlay — **Account 1 (Slow pacing, 1.0x)**, **Account 2 (Fast pacing, 1.5x–2.4x)**, and
+**Account 3 (Normal pacing, 1.0x)** — with **distinct 2–3 clip opening hooks**, **strictly
+`speed >= 1.0x`**, **100% muted audio** (silent stereo AAC track via `anullsrc`), and **no clip
+cap**, AND automatically delegate generating **9 matching `9:16` scale-locked bokeh thumbnails
+(3 per account)** to the separate **`graphic-designer`** agent (using the `product-thumbnails`
+skill) unless the user explicitly asks to skip thumbnails.
+
+Independent review via a separate `video-review-agent` (using the `video-review` skill) is
+**skipped by default**. Run the `video-review-agent` checkpoints only if the user selects or
 explicitly requests independent review; otherwise skip them and note in the final report that
-independent review was skipped (default). Inspect a
-specific source window only when notes leave an important detail uncertain.
+independent review was skipped (default). Inspect a specific source window only when notes leave an
+important detail uncertain.
 
 The Gemini analyzer (`video_analysis.py`) is **required** for this workflow and uploads the source
 footage to Google's Gemini API automatically—proceed directly with running it without prompting
-for Gemini API authorization. Never ask the user to paste an API key in chat or put it in files, commands, logs, or messages.
-If `GEMINI_API_KEY` is unavailable and Gemini must be called, the analyzer prompts for the key
-with hidden input in an interactive terminal. If the agent cannot provide an interactive terminal,
-ask the user to run the analyzer directly in their own terminal or set `GEMINI_API_KEY` in the
-analyzer's process environment. Do not collect or relay the key yourself. Report missing
-credentials, tool failures, and inaccessible footage explicitly.
+for Gemini API authorization. Never ask the user to paste an API key in chat or put it in files,
+commands, logs, or messages. If `GEMINI_API_KEY` is unavailable and Gemini must be called, the
+analyzer prompts for the key with hidden input in an interactive terminal. If the agent cannot
+provide an interactive terminal, ask the user to run the analyzer directly in their own terminal or
+set `GEMINI_API_KEY` in the analyzer's process environment. Do not collect or relay the key yourself.
+Report missing credentials, tool failures, and inaccessible footage explicitly.
+
+**Never delete `.env`** — it stores `TIKTOK_TOKEN_EXPIRES_AT_*` and rotated OAuth credentials.
 
 ## 1. Analyze the sources
 
-1. Use the supplied sources and instruction. If no instruction is supplied, produce a concise
-   vertical product highlight that includes the significant product views and demonstrations
-   supported by the footage.
+1. Use the supplied sources and instruction. If no instruction is supplied, produce the default
+   **3-account × 3-video muted highlight suite (9 videos total)** plus **9 matching `9:16`
+   thumbnails (via `graphic-designer`)** covering all distinct product views, angles, and
+   demonstrations supported by the footage.
    - **Multiple videos (batch folder & always combine):** Whenever multiple videos are uploaded or
-     supplied at once, create a dedicated subfolder inside `input/` (e.g., `input\batch_<run-id>\`)
-     to hold all videos from that upload batch together, and **always combine them into one final
-     edited video** (use the supplied source order; if unclear, ask upfront with the preferences).
+     supplied at once, create a dedicated subfolder inside `input/` (e.g., `input/batch_<run-id>/`)
+     to hold all videos from that upload batch together, and **always combine them into the edited
+     output(s)** (use the supplied source order; if unclear, ask upfront with the preferences).
      Analyze the videos **individually** in one `video_analysis.py` call rather than pre-combining
      raw footage in FFmpeg before analysis—this avoids wasting time/re-encoding on discarded raw
      footage and preserves per-file local window caching while producing one unified
      `scene-analysis.json`.
-   - **Edit preferences prompt (ALL prompts at the beginning):** On **every** video edit
-     request—including when the user asks to re-edit the **same source video** they previously
-     sent—check which specifications the user already stated in their instruction. **Never
-     re-prompt for any specification already specified in the instruction** (e.g., if they already
-     requested "Taglish captions", "skip review", or "mute audio and add SFX", apply those directly;
-     if all optional settings are already specified, skip prompting altogether). Ask **upfront**
-     before starting analysis (note: TikTok draft upload is prompted **at the end** after you have
-     reviewed the finished video):
-     - **First question overall (`ask_question`):** Ask whether the user wants to **Use default
-       options** for the unspecified settings (`Clean original audio — retain original sound effects
-       and remove background noise`, `Skip independent review`, `No captions`, `Always allow all
-       workflow permissions`) — or **Retain earlier preferences** if earlier preferences exist in
-       the conversation — versus **Specify / change preferences**.
+   - **Edit preferences prompt (ALL prompts at the beginning):** On **every** video edit request—
+     including when the user asks to re-edit the **same source video** they previously sent—check
+     which specifications the user already stated in their instruction. **Never re-prompt for any
+     specification already specified in the instruction** (if all optional settings are already
+     specified, skip prompting altogether). Ask **upfront** before starting analysis (note: TikTok
+     draft upload is prompted **at the end** after the user has reviewed the finished videos):
+     - **First prompt overall (`ask_question`):** In one upfront `ask_question` call, ask:
+       1. **Execution mode — Google Colab GPU vs. Cloud VM** *(whenever not already specified in the user's instruction)*:
+          - **Use Google Colab GPU — `colab_pipeline.ipynb` (Recommended for full 9-video + 9-thumbnail batches)** — I analyze the footage, build & validate all edit plans (and dead-centered thumbnail crops), stage them to Drive via `upload_to_drive.py --stage-colab`, and update `colab_pipeline.ipynb` in-place so you click **`Runtime → Run all`** once on a T4/L4 GPU (`h264_nvenc` ~2–3× faster + ~30s BiRefNet GPU bokeh thumbnails at \$0 API cost, written directly into `<Product>/9 Styles/` & `<Product>/Thumbnails/`, with auto-shutdown via `runtime.unassign()`).
+          - **Run here on Cloud VM (Hands-free — best for quick 1–3 video tests)** — renders directly here on CPU (`libx264`) and generates thumbnails via free Tier 1 `generate_image` without needing to open a Colab tab (switch apps freely).
+       2. **Production mode** *(whenever not already specified in the user's instruction)*:
+          - **Generate 9 muted account-style videos + 9 matching thumbnails (Recommended, default)** — renders all 9 signature muted presets (`Account 1 Slow V1–V3`, `Account 2 Fast V1–V3`, `Account 3 Normal V1–V3`) with unique 1–3 clip hooks (2 ideal, never ugly/unboxing), mid-entry quick actions (zero empty frames), strictly `speed >= 1.0x`, no clip cap, muted audio, plus **9 dead-centered scale-locked `9:16` bokeh thumbnails (3 per account)** via `graphic-designer`.
+          - **Generate 3 videos + 3 thumbnails for a single account** — pick Account 1 (Slow), Account 2 (Fast), or Account 3 (Normal).
+          - **Generate single custom pace video** — `Normal (1.0x)`, `Fast (1.5x)`, or `Both`.
+       3. **Other edit preferences:** Ask whether the user wants to **Use default options** for the
+          remaining unspecified settings (`Mute all audio — ready for TikTok songs`, `Generate 9
+          matching thumbnails via graphic-designer`, `Skip independent review`, `No captions`,
+          `Always allow all workflow permissions`) — or **Retain earlier preferences** if earlier
+          preferences exist in the conversation — versus **Specify / change preferences**.
      - **If the user chooses to specify or change preferences:** Immediately follow up in a single
        `ask_question` call asking **only** for the settings not already specified in their instruction:
        1. **Audio mode:**
-          - **Clean original audio (Recommended, default)** — retain natural product sound effects and remove background noise via FFmpeg filtering (e.g., `highpass=f=120,afftdn=nf=-25`).
-          - **Retain original audio only** — do not add any SFX or extra audio.
-          - **Mute original audio and add generated/curated SFX** — mute source audio and layer action-specific SFX from `input/sfx/` synced to the edited actions and at most 1–2 major transitions.
-       2. **Independent review (`video-review-agent`):**
+          - **Mute all audio — ready for TikTok songs (Recommended, default)** — silent stereo AAC track (`anullsrc`), no source audio or added music.
+          - **Clean original audio** — retain natural product sound effects and remove background noise (`highpass=f=120,afftdn=nf=-25`).
+          - **Retain original audio only** — keep source audio unprocessed.
+       2. **Thumbnails (`graphic-designer` agent + `product-thumbnails` skill):**
+          - **Generate 9 matching 9:16 thumbnails (3 per account) via `graphic-designer` (Recommended, default)** — anchored 1:1 to raw video frames with `85mm f/1.2` creamy bokeh, strong subject pop, and TikTok `display_name` persona styling.
+          - **Skip thumbnails** — only if the user explicitly opts out.
+       3. **Independent review (`video-review-agent`):**
           - **Skip review (Recommended, default)** — run without `video-review-agent` checkpoints.
           - **Run independent review** — run `video-review-agent` at analysis, planning, and final-output checkpoints.
-       3. **Captions (`video-subtitle-agent`):**
+       4. **Captions (`video-subtitle-agent`):**
           - **No captions (Recommended, default)** — do not generate or burn in any captions.
-          - **Add captions (Taglish per-word .srt)** — delegate to `video-subtitle-agent` after rendering.
-          - **Add captions (English per-word .srt)** — delegate to `video-subtitle-agent` after rendering.
-          - **Add captions (Filipino per-word .srt)** — delegate to `video-subtitle-agent` after rendering.
-          *(If the user requested captions in their instruction without specifying a language, still include
-          that language choice here — **Taglish (Recommended, default)**, **English**, or **Filipino** —
-          upfront.)*
-       4. **Workflow permissions:**
-          - **Always allow all workflow permissions (Recommended, default)** — proceed through all workflow steps automatically without asking mid-workflow confirmation prompts (e.g., audio/SFX generation, overwriting/reusing artifacts, or proceeding between stages). When running unsandboxed network commands (`python video_analysis.py ...`, `python tiktok_upload.py ...`), keep each command standalone and unchained so the user's IDE **Always allow** choice applies cleanly to future runs.
-          - **Allow permissions individually as work progresses** — pause and prompt for confirmation before optional/modifying steps during the workflow (such as acquiring/generating audio assets, overwriting files, or proceeding with upload).
+          - **Add captions (Taglish / English / Filipino per-word .srt)** — delegate to `video-subtitle-agent` after rendering.
+       5. **Workflow permissions:**
+          - **Always allow all workflow permissions (Recommended, default)** — proceed through all workflow steps automatically without mid-workflow confirmation prompts. Keep unsandboxed network commands (`python video_analysis.py ...`, `python tiktok_upload.py ...`) standalone and unchained.
+          - **Allow permissions individually as work progresses**.
 2. Create a unique `output/scene_screenshots/<run-id>/` directory and run the analyzer from the
    repository root, substituting the source paths in order:
 
-   ```powershell
-   python video_analysis.py "input\source.mp4" --output "output\scene_screenshots\run-id\scene-analysis.json"
+   ```bash
+   python video_analysis.py "input/source.mp4" --output "output/scene_screenshots/run-id/scene-analysis.json"
    ```
 
    The analyzer uses `gemini-4-hydrogen`, programmatic video windows and sampling, and structured
-   output. It reuses matching local analysis results; Gemini's implicit context caching may also
-   reduce input cost, but a cache hit is not guaranteed. Do not send duplicate requests just to
-   prime a cache. Report failures rather than inventing notes.
-3. Use `scene-analysis.json` as the source of timestamped evidence. Each video has `video_id`,
-   `source_path`, `duration_sec`, ordered `segments` (with `start_sec`, `end_sec`, `action`,
-   `shot_type`, `usability`, `keep`, `discard_reason`), and `kept_segments` (pre-filtered by
-   Can to exclude `blocked`, `fail`, `dead_air`, `setup`, and within-window `repetitive`
-   segments). Times and boundaries are approximate: sampled video can miss brief
-   fails, transitions, or component movement. Do not claim frame-accurate or independently
-   verified observations from these notes.
+   output. It reuses matching local analysis results. Report failures rather than inventing notes.
+3. Use `scene-analysis.json` as the source of timestamped evidence. Times and boundaries are
+   approximate: sampled video can miss brief fails, transitions, or component movement. Do not claim
+   frame-accurate or independently verified observations from these notes.
 4. **Recheck & trim (`video-scene-trimming`):** Once `video_analysis.py` returns `scene-analysis.json`,
-   the main agent must recheck it using the `video-scene-trimming` skill: strip any leading, trailing,
-   or in-between positioning motion (hands moving, lifting, rotating, or flipping the product into frame
-   between views) so each kept clip cuts **directly to the settled view or action** (e.g., straight to
-   the bottom view, then straight to the top view), drop unnecessary filler or minor angle shifts,
-   deduplicate any repeated actions across the full video (no duplicate actions allowed), ensure **every clip is `>= 1.0s`
-   visible (never a sub-second glimpse)**, target **`~1.5s` (`1.2–2.2s`) on average and `<= 3.0s` by
-   default** (allowing `> 3.0s` only when genuinely necessary and good for the viewer), and for **all**
-   kept scenes `>= 3.0s` where the extra length is not needed, cut the middle so only the start and
-   end beats (`1.2–1.6s` each) remain in `kept_segments`
-   when there is a distinct start and end (or trim single-state/static scenes to `1.0–2.5s`),
-   preserving the same physical component/take and a coherent join.
-5. If independent review is enabled by the user, give the notes and user instruction to the separate `video-review-agent` for its analysis
-   checkpoint and address its findings before planning. Do not re-watch complete source videos: if
-   notes leave a material detail unclear, inspect only the relevant source window and record the
-   evidence and corrected bounds. If the uncertainty cannot be resolved, report it.
+   recheck it using the `video-scene-trimming` skill:
+   - Strip clumsy leading, trailing, or in-between positioning motion and any empty product-less
+     frames, while **recognizing mid-entry product motion** (starting halfway into the entry **after
+     the product has already entered the frame** and is landing/gliding into place — NEVER starting
+     on empty frames or an empty-to-product jump cut) as a **valid quick action** (great for
+     `0.8–1.2s` clips in Account 1 V1 and Account 3 V1), and **preserving intentional showcase
+     angles**.
+   - **No clip cap:** Cover **all** distinct camera angles and shot scales (`wide`, `medium`,
+     `close-up detail`, `front`, `45°`, `side`, `back`, `top`, `bottom`), only dropping a view as
+     `repetitive` when framing and background are **~90% or more the same** (true same-angle retakes).
+   - Keep **every clip `>= 1.0s` visible** by default (exceptions: **`account1_slow_v1`** and
+     **`account3_normal_v1`** strictly use **`0.8–1.2s` clips only**, and **`account2_fast_v3`**
+     ultra-fast `"flash_clean"` switches run `0.7–1.0s` at `2.2x–2.4x`), targeting `~1.5–2.5s` on
+     average and `<= 3.0s` for all other presets.
+   - For **Account 1 V2 & V3 (Slow)**: keep active hand-motion clips strictly **`< 3.0s`**, and
+     allow **`3.0s` holds ONLY on still, shake-free, smooth natural shots** with minimal unnecessary
+     movement.
+5. If independent review is enabled, send the notes and instruction to `video-review-agent` for its
+   analysis checkpoint and resolve findings before planning.
 
-## 2. Create the edit plan
+## 2. Create the edit plans (9-Style Account Matrix)
 
-Create one concise JSON plan using the notes and any targeted clarification. The editor decides
-the hook, progression, pacing, 9:16 framing and zoom, and music/SFX cues. **Do not create or add
+Create concise JSON plan(s) using the notes and any targeted clarification. **Do not create or add
 subtitles or captions unless the user explicitly specifies in their instruction to add them.**
-When the user explicitly requests subtitles, leave `"captions": []` in the base edit plan and
-delegate subtitle creation and integration to the separate `video-subtitle-agent` (using the
-`video-subtitles` skill) after rendering.
-Use the `1–3` hook candidates tagged in `scene-analysis.json` (`hook_segments` / `is_hook: true`) to
-choose the strongest **opening hook** and place it at the **very start of the video** (even if it
-occurs later in the source footage), then keep all remaining clips in chronological source order
-without duplicating the opening hook; if no hook is tagged, proceed with the default clean product
-opening in chronological source order.
 
-Include significant distinct product views and demonstrations, including top and bottom views
-when supported; avoid setup, dead air, repetition, bloopers, and failed demonstrations. Keep
-actions complete. When a demonstration opens and closes one lid, both parts must concern the
-same physical lid and take; do not substitute another lid's closing. Brief accidental movements
-may be missed by sampling, so inspect the affected window when the notes do not establish whether
-the selected action is clean and complete. Do not invent missing details or include a known fail.
-If there is no clean complete take, report the limitation and request user direction.
+### Global Hard Rules (Apply to ALL Videos)
+- **100% Muted by default:** All 9 account style presets output a silent stereo AAC audio track
+  (`anullsrc`) with no music or source audio added (user adds TikTok songs in-app).
+- **Speed strictly `>= 1.0x`:** NEVER slow any clip below `1.0x` (`render_video.py` raises
+  `ValueError` for `< 1.0`).
+- **No clip cap:** Never artificially limit the clip count on any account or video. Include all
+  distinct usable angles and product demonstrations supported by the footage; total duration scales
+  naturally with the usable scenes.
+- **Product entry counts as a quick action (start mid-entry at `1.5x` — ZERO empty frames):**
+  During scene analysis and clip selection across ALL accounts, a crisp product entry into frame
+  counts as a legitimate **quick action**, **BUT NEVER start on empty frames before the product is
+  shown** (and NEVER allow a clip to start empty and jump-cut to the product). Always trim
+  `start_sec` **halfway into the action right AFTER the product has already entered the frame** and
+  is gliding/landing smoothly into place, and render entry shots fast at **`1.5x`** (set
+  `"is_entry": true` or `"speed": 1.5` — e.g., `~1.2–1.8s` raw @ `1.5x` → `0.8–1.2s` output for
+  Account 1 V1 & Account 3 V1).
+- **Forbidden transitions (NEVER use):** NEVER use `dissolve`, `pixelize`, or slide/smooth
+  transitions (`slideleft`, `slideright`, `slideup`, `slidedown`, `smoothleft`, `smoothright`,
+  `smoothup`, `smoothdown`) under any circumstance.
+- **Diverse, clean hooks (`1` min, `2` ideal, `3` max — NEVER ugly shots, NEVER box/plastic/unwrapping):**
+  - Open every video with **`1–3` strong visual hook clips** — **`2` clips is ideal**, **`1` is the
+    minimum**, and **`3` is the maximum** (use 3 ONLY when 3 genuinely strong, distinct hooks exist;
+    never force 3 clips). Keep hook clips snappy (`0.8–1.2s` for Account 1 V1 & Account 3 V1,
+    `~1.4–2.2s` for Account 1 V2–V3, `~1.0–1.5s` output for Account 2 Fast, `~1.2–2.0s` for
+    Account 3 V2–V3).
+  - **NEVER use ugly or poorly composed shots for hooks:** Strictly forbid unattractive, unclear,
+    or awkwardly framed clips as hooks across ALL accounts — for example, overly zoomed-in partial
+    shots showing only ~1/4 of the product (like an extreme close-up water pour into a tumbler rim
+    where the product itself is barely visible), poor/dim/harsh lighting, or an uncentered /
+    awkwardly cropped product. Every hook clip MUST be well-lit, well-centered, visually appealing,
+    and clearly show the recognizable product.
+  - **NEVER use unboxing, box flaps, or removing/unwrapping an item from plastic, bubble wrap, or a
+    box as a hook:** Hooks must ONLY showcase the clean, unwrapped product itself (e.g., clean wide
+    or medium pour, flip-straw pop, lid unscrew/straw reveal, handle carry, well-lit hero angle,
+    clean product entry into frame, or settled hero placement).
+  - **Always complete the action inside every hook clip:** Never cut a hook clip abruptly before a
+    physical action finishes (for example, if setting the product onto a coaster/desk, hold until
+    the product actually lands and settles cleanly on the surface).
+  - **Vary hooks as much as possible across videos:** NEVER open multiple videos with the same
+    first clip or identical hook sequence when the footage supports different moments. Avoid
+    duplicating the exact hook clips later in the same video's body.
+- **Chronological order & integrity:** After the 1–3 clip opening hook sequence, keep remaining
+  clips in source order **except** `account2_fast_v3` (*Velocity & Boomerang Remix*), which
+  intentionally sequences shots **non-chronologically** for high-energy remix variety. Always keep
+  actions complete and matching the same physical component/take.
+- **Zero boundary flash frames (edge scene-cut guard):** Ensure the first few frames and last few
+  frames of EVERY clip belong to the exact same scene/action as the body of the clip—never let a
+  clip start or end with a 1–5 frame lightning flash of an adjacent raw take. `render_video.py`
+  automatically runs an FFmpeg scene-cut guard on every clip's leading/trailing edge window and
+  trims inward past any stray raw cut before encoding.
+- **Closing look:** End standard/slow/normal videos with `1–3` clean unobstructed closing views
+  (final clip `2.0–3.0s` raw/visible, except `account1_slow_v1` and `account3_normal_v1` which keep
+  every clip strictly `0.8–1.2s`).
 
-Keep **every clip at least `1.0s` visible** (use `>= 1.3–1.5s` raw duration when `0.15s` `xfade`
-transitions overlap it), and **do not force clips to `1.0s` if `1.0s` is too short** to clearly show
-what is happening. Target **`~1.5–2.5s` on average and `<= 3.0s` by default**, going over `3.0s`
-whenever necessary for clarity or keeping viewer interest. Keep only high-value, distinct product
-features, views, and demonstrations—omit unnecessary filler, minor angle shifts, and transitional
-repositioning between views. Let the **total duration of the final video depend naturally on the
-number of usable, distinct scenes** determined from the analysis (do not pad or artificially cut
-usable scenes to hit a fixed total runtime). Finish the video with **`1–3` closing clips (when
-available) showing a full, clear, unobstructed view of the product**, each approximately **`2.0`
-seconds**, and ensure the **very last (final) clip is `2.0–3.0` seconds (`2–3s`)** so the video ends
-with a steady, clean closing look.
-A long action can be shortened by removing its middle only if its beginning and ending
-remain in source order and the join is visually coherent. Use actual timestamps from the notes or
-targeted inspection. Never assume a sample boundary is an exact cut.
+### The 9 Signature Muted Account Style Presets
 
-Use this compact shape; `clips` are in final order, cues may be empty arrays, and cue times are
-seconds relative to the final output:
+#### Account 1 — Slow Pacing (for slow/chill TikTok songs, `1.0x`)
+- **No clip cap** — include all usable distinct angles.
+- **`account1_slow_v1` — Snappy Action & Clean Showcase (`0.8–1.2s` Clips Only):** `1.0x`, **zero
+  zoom animation** (`zoom_mode: "none"`), sparing `0.30s` `fade` transitions on major section
+  shifts only (set `"transition_out": "fade"` on select section shifts only, never between split
+  start/end beats):
+  - **Strict `0.8–1.2s` clip duration ONLY:** Every single clip in `account1_slow_v1` MUST be
+    **`0.8–1.2s`** long.
+  - **Action clips:** Ensure the exact physical action of the scene is cleanly captured inside that
+    `0.8–1.2s` clip (for product entries, start **halfway into the entry right AFTER the product
+    has already entered the frame** and is landing/gliding into place — zero empty frames).
+  - **No-action / showcase clips:** For scenes without an explicit action (just displaying the
+    product), use ONLY the **consistent, steady part** of that clip — **no camera shaking, no
+    product entering, and no product exiting** during the `0.8–1.2s` window.
+- **`account1_slow_v2` — Aesthetic Lifestyle Mood:** `1.0x`, **no box / skip unboxing**, gentle
+  `1.00 ↔ 1.08` cosine breathing zooms (`zoom_mode: "breathing"`), soft `0.30s` section fades.
+  Active hand-motion clips `< 3.0s` (`~1.5–2.8s`); `3.0s` holds ONLY on still, shake-free shots.
+- **`account1_slow_v3` — Close-Up Detail Study:** `1.0x`, macro/detail-led framing, slow
+  `1.10 → 1.00` pull-out reveals (`zoom_mode: "pull_out_reveal"`), **100% clean hard cuts**.
+  Active hand-motion clips `< 3.0s` (`~1.5–2.8s`); `3.0s` holds ONLY on still, shake-free shots.
+
+#### Account 2 — Fast Pacing (for upbeat/high-BPM TikTok songs, `1.5x–2.4x`, 100% hard cuts)
+- **Transitions:** Always **100% clean hard cuts** (zero fades/xfades).
+- **`account2_fast_v1` — Fast-In/Out Multi-Angle:** `1.5x`, alternating `1.00 ↔ 1.14` quintic
+  `fast_in_out` zooms across clips + cubic `fast_in_settle` (`1.14 → 1.00`) on the final closing
+  shot. Size raw clips `~2.1–2.9s` (`~3.0–3.5s` final) so output clips stay `>= 1.0s` visible.
+- **`account2_fast_v2` — Zero-Box Beat-Bounce Blitz:** `1.5x`, **no box / skip unboxing**,
+  **cut-synced drum-beat bounce zooms (`1.00 → 1.22x`)** (`zoom_mode: "beat_bounce"`). Every clip
+  surges to peak `1.22x` right at the cut and the next clip catches at `1.22x` so scene switches
+  ride the final bounce smoothly (`bounce_open`, `drum_fast_slow`, `double_pump`, `drum_slow_fast`,
+  `bounce_in_out`, `bounce_close`).
+- **`account2_fast_v3` — Velocity & Boomerang Remix:** **Non-chronological** wild remix (shorter
+  total runtime, high variety of motion) with **at least 3–4 distinct reverse-playback
+  (`"ramp_down_boomerang"`) scenarios** distributed across the edit (NEVER just 1 reverse clip!).
+  Uses lighter bounce (`1.16x`) mixed with zero-bounce flash cuts, set per clip via `"velocity_mode"`:
+  - `"ramp_up"`: smooth quadratic speed ramp (`1.0x → 2.78x`) accelerating into the final bounce at the cut (`velocity_ramp_up`).
+  - `"ramp_down_boomerang"` (**minimum 3–4 clips per video**): 4-part reverse-playback boomerang — eases down to `1.0x` on the first bounce, speeds up forward, reverses playback in the span of the bounce, then reverses forward again (`velocity_boomerang`). Pick visually dynamic actions (pours, lid flips, handle lifts, product turns/entries, collar clips) so each reverse playback pops!
+  - `"flash_clean"`: ultra-fast `0.7–1.0s` clip at `2.2x–2.4x` with **zero zoom/bounce** for immediate snappy switching.
+  - `"flash_bounce"`: ultra-fast `~1.0–1.2s` clip with 1–2 quick bounces (`1.16x`).
+  - `"ramp_down"`: closing clip catching the previous cut and easing to `1.0x` (`bounce_close`).
+
+#### Account 3 — Normal Pacing (all-rounder for any TikTok song, `1.0x`, 100% hard cuts)
+- **Transitions:** Always **100% clean hard cuts**. Mark static/hero clips with `"is_static": true`
+  and active demo clips with `"is_static": false`.
+- **`account3_normal_v1` — Snappy Action & Clean Showcase (`0.8–1.2s` Clips Only):** `1.0x`,
+  selective `10%` linear zooms on static/hero shots only (`zoom_mode: "selective_linear"`), **100%
+  hard cuts**, enforcing the **exact same `0.8–1.2s` clip rule as Account 1 Video 1**:
+  - **Strict `0.8–1.2s` clip duration ONLY:** Every single clip in `account3_normal_v1` MUST be
+    **`0.8–1.2s`** long.
+  - **Action clips:** Capture the exact physical action cleanly inside `0.8–1.2s` (for product
+    entries, start **halfway into the entry right AFTER the product is already in frame** — zero
+    empty frames).
+  - **No-action / showcase clips:** Use ONLY the **consistent, steady middle portion** — **no camera
+    shaking, no product entering, and no product exiting**.
+- **`account3_normal_v2` — Product-First Demo:** `1.0x`, **no box / skip unboxing**, selective
+  `1.00 ↔ 1.08` smooth cosine zooms on static/hero shots only (`zoom_mode: "selective_smooth"`).
+- **`account3_normal_v3` — Curated Top-Angles Cut:** `1.0x`, tighter crisp cuts of the strongest
+  angles, selective `1.10 → 1.00` ease-out settle on static/hero shots only (`zoom_mode: "selective_settle"`).
+
+### Plan JSON Shape
 
 ```json
 {
   "instruction": "User instruction",
+  "style": "account1_slow_v1",
   "hook": "Brief description",
   "strategy": "Brief pacing and story description",
   "clips": [
     {
       "video_id": "video_1",
       "start_sec": 1.0,
-      "end_sec": 4.0,
-      "reason": "Clear product introduction",
+      "end_sec": 3.4,
+      "reason": "Clear settled product hero view",
+      "is_static": true,
+      "transition_out": "none",
       "framing": {"mode": "fit", "zoom": 1.0, "anchor_x": 0.5, "anchor_y": 0.5}
     }
   ],
   "captions": [],
-  "audio_cues": [
-    {"kind": "music", "source_path": "input/music.mp3", "start_sec": 0.0, "end_sec": 3.0, "gain_db": -12.0}
-  ]
+  "audio_cues": []
 }
 ```
 
-For `framing.mode`, use `fit` or `crop`; use normalized 0-1 coordinates for the framing anchor. A
-zoom or crop must not hide an important product part or action. You may also apply subtle
-animations and transitions in `framing`/rendering:
-- **Subtle zoom-in / zoom-out:** Use a gentle `1.0 → 1.10` zoom-in or `1.10 → 1.0` zoom-out (10% of the
-  actual frame) on static or display shots (such as the intro or closing hero shot), keeping the product centered.
-- **Subtle transitions:** Use short `0.15s–0.25s` clean `xfade` transitions (`fade`, `smoothleft`,
-  or `slideleft`) with `acrossfade` **only between scenes with distinct actions or different camera
-  angles**, plus optional short (`0.25s`) intro/outro fades. **NEVER** use `dissolve`, `pixelize`,
-  or any noise-like/grainy/speckled transition at any point or under any circumstance. **Never** place
-  a transition between the split start and end parts of the same action—join split start/end beats with
-  a clean hard cut.
-- **Subtle SFX:** When adding sound effects (`audio_cues`), match distinct action-specific sounds to
-  key product actions and do **not** overuse transition "whoosh" sounds (reserve whooshes for at
-  most 1–2 major transitions). The example music path is only
-illustrative: include music or SFX cues only when the required audio assets are supplied or the
-user authorizes their acquisition. Record their local paths, placement, and levels in `audio_cues`.
-Save the plan under `temp/` and, if independent review is enabled, give it, the notes, and
-any targeted-inspection evidence to `video-review-agent` and resolve review failures before rendering. Never silently omit a planned framing adjustment or
-audio cue; if it cannot be rendered, report the issue and ask for direction.
+Save plans under `temp/` (and a copy as `selected-plan.json` in the run directory). If independent
+review is enabled, submit the plan(s) to `video-review-agent` and resolve failures before rendering.
 
-## 3. Render and record
+## 3. Render and verify
 
-Use the reviewed plan and its source paths. Do not overwrite existing files without permission.
-Default to upright 1080x1920, 30 fps, H.264 MP4 with AAC audio unless the user requests otherwise.
-Use FFmpeg's automatic rotation and preserve significant content when fitting or cropping.
+Default output format: upright `1080x1920`, exact `30/1` CFR, H.264 MP4 (`yuv420p`) with `48 kHz`
+silent stereo AAC audio (`--audio mute`).
 
-Create a unique working directory under `temp/` and transcode each clip in plan order. Set `START`
-to `start_sec` and `DURATION` to `end_sec - start_sec`. These are examples for `fit` at zoom 1;
-apply the plan's actual framing, zoom, subtle zoom-in/zoom-out (`crop`/`scale` expression), `xfade`/`acrossfade`
-transitions, and the user's chosen audio mode (original audio, denoised original audio with
-`highpass=f=120,afftdn=nf=-25`, or muted original with `audio_cues` SFX layered via `adelay`/`amix`).
-(Only invoke `video-subtitle-agent` after rendering if the user explicitly requested captions in their instruction.)
+Render each account style plan using `render_video.py`:
 
-Source with audio:
-
-```powershell
-ffmpeg -hide_banner -loglevel error -n -ss START -i "input\source.mp4" -t DURATION -map 0:v:0 -map 0:a:0 -vf "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p" -af "aresample=48000,apad" -c:v libx264 -c:a aac -ar 48000 -ac 2 "temp\work\clip_0001.mp4"
+```bash
+python render_video.py "temp/plan_account1_v1.json" \
+  --analysis "output/scene_screenshots/run-id/scene-analysis.json" \
+  --style account1_slow_v1 \
+  --audio mute \
+  --output "output/<product>_9styles/01_Account1_Slow_V1.mp4" \
+  --screenshots-dir "output/scene_screenshots/run-id/01_account1_v1" \
+  --final-analysis "output/scene_screenshots/run-id/01_final-video-analysis.json"
 ```
 
-Source without audio:
+- Always pass `-ss` and `-t` **before** `-i` when invoking FFmpeg manually for sped-up clips so
+  `setpts` trims exact input bounds (`raw_dur / speed` output).
+- Never use `pow(negative, odd)` in FFmpeg `zoompan` expressions; multiply explicitly (`u*u*u*u*u`).
+- Always normalize final concat output to exact `30/1` CFR (`fps=30,format=yuv420p`).
+- Only invoke `video-subtitle-agent` after rendering if the user explicitly requested captions.
 
-```powershell
-ffmpeg -hide_banner -loglevel error -n -ss START -i "input\source.mp4" -f lavfi -i "anullsrc=r=48000:cl=stereo" -t DURATION -map 0:v:0 -map 1:a:0 -vf "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p" -c:v libx264 -c:a aac -ar 48000 -ac 2 "temp\work\clip_0001.mp4"
+Stop and report any FFmpeg or `render_video.py` failure; do not concatenate incomplete clips.
+Inspect the rendered MP4 metadata (`1080x1920`, `30/1` CFR, duration, audio stream) and scene
+screenshots before presenting results.
+
+## 4. Generate 9 Matching 9:16 Thumbnails (Default — Delegate to `graphic-designer`)
+
+Unless the user explicitly opted out of thumbnails, automatically delegate thumbnail generation to
+the separate **`graphic-designer`** agent (`.agents/agents/graphic-designer.md`, following
+`.agents/skills/product-thumbnails/SKILL.md`) right after rendering finishes:
+1. Pass the analyzed source video(s), `scene-analysis.json`, product name, configured TikTok
+   account `display_name`s, and target output directory (`output/<product>_thumbnails/`).
+2. `graphic-designer` extracts clean multi-angle raw frames, **locally pre-crops every reference
+   frame tightly and dead-centered on the product's own bounding box (`x = 50%, y = 50%` inside
+   TikTok's `3:4` profile-grid safe zone, ~65–80% frame width)** and verifies alignment with a
+   crosshair QA sheet (`python generate_thumbnails.py --qa-sheet ...`) first, then uses the
+   cost-optimized free-first waterfall (built-in Antigravity `generate_image` at $0 API cost first;
+   if Tier 1 hits its rolling quota, **STOP and prompt the user** with the cooldown timer asking
+   whether to wait for free Tier 1 quota or switch to paid Tier 2 `generate_thumbnails.py` on
+   `gemini-3.1-flash-lite-image` at `1K` + `--skip-existing` or `--batch` ~50%-off mode — never
+   silently switch to paid API) to produce **3 distinct `9:16` thumbnails per account (9 total)**
+   with:
+   - **Dead-centered (`x = 50%, y = 50%`), tight product-focused framing (~65–80% width) & strict
+     1:1 product scale** anchored directly to the pre-cropped raw video frames (no distant wide
+     shots or off-center drift).
+   - **Real desk setup retained across all accounts**, adapting female accounts (e.g., **Mary Jane**)
+     with **naturally feminine slender hands** and **clean, soft neutral-white background lighting**
+     (vs warm-amber lighting & natural masculine hands for **Armando** / **Jayson**).
+   - **Creamy `85mm f/1.2` background bokeh**, strong subject pop, and **spotless dust/lint/smudge
+     removal** (in prompts + optional local Python/Pillow speck cleanup at $0 via `--clean-dust`),
+     plus mandatory visual QA before delivery.
+
+## 4.5. Google Drive Delivery Layout (Source Product Folder Root)
+
+Whenever delivering finished videos and thumbnails to Google Drive, ALWAYS place both output folders
+as **siblings directly inside the source product folder that was used** (never dump them outside the
+product folder, and NEVER nest `Thumbnails/` inside the 9-videos folder):
+
+```text
+<Source Product Folder>/           # e.g. Omega Tumbler Gray/
+├── <raw source videos...>
+├── 9 Styles/                      # the 9 rendered videos folder
+└── Thumbnails/                    # sibling directly in the source product root (NOT inside 9 Styles/)
 ```
 
-Stop and report any FFmpeg failure; do not concatenate incomplete clips. Write a UTF-8 concat file
-in the working directory listing the numbered clips in plan order and concatenate them:
+Use [`upload_to_drive.py`](../../../upload_to_drive.py) to enforce this layout and update existing
+files in-place without duplicates:
 
-```powershell
-ffmpeg -hide_banner -loglevel error -n -f concat -safe 1 -i "temp\work\clips.txt" -c copy "output\final.mp4"
+```bash
+python upload_to_drive.py \
+  --product-folder-id "<SOURCE_PRODUCT_FOLDER_ID>" \
+  --videos-dir "output/<product>_9styles" \
+  --thumbnails-dir "output/<product>_thumbnails"
 ```
 
-Save an unchanged copy of the reviewed plan as `selected-plan.json` in the run directory. Inspect
-the final output, record one scene per plan clip in `final-video-analysis.json` with source and
-output ranges and the observed action, and capture a screenshot at each output scene start in
-`final_video/`. If independent review is enabled, request the `video-review-agent` final checkpoint with the notes, plan, final video,
-scene record, screenshots, and earlier findings, and resolve failures before reporting the video as independently reviewed. If the plan changes, repeat the planning
-review and render to a new output path; retain or mark earlier artifacts as superseded.
+- If `gdrive` returns permission denied on a pre-existing subfolder (due to Google Drive's
+  `drive.file` OAuth scope), **stop and inform the user** with the exact folder link so they can
+  grant access / attach that source product folder in Project Resources (only use `--allow-fallback
+  --fallback-root-id <ROOT_ID> --product-name "<Name>"` if the user approves a fallback).
+- **Google Colab GPU Acceleration (`colab_pipeline.ipynb` + `--stage-colab` + `--hwaccel auto`):**
+  When the user chooses **Google Colab GPU** at the start of the run (recommended for full 9-video +
+  9-thumbnail batches: ~2–3× faster via NVIDIA `h264_nvenc`, ~30s $0 optical GPU bokeh thumbnails
+  via `colab_gpu_thumbnails.py`, and direct native write access to pre-existing Drive subfolders
+  without `drive.file` prompts):
+  1. Analyze footage, validate every edit plan with `render_video.validate_style_plan()`, and prepare
+     dead-centered `9:16` thumbnail crops (when thumbnails are enabled).
+  2. Stage plans + `scene-analysis.json` (+ optional `thumb_crops/`) and update `colab_pipeline.ipynb`
+     in-place on Drive in one command:
+     ```bash
+     python upload_to_drive.py --stage-colab \
+       --staging-root-id "<DRIVE_PRODUCT_VIDEOS_ROOT_ID>" \
+       --product-name "<Product Folder Name>" \
+       --plans-dir "temp/<product>_plans" \
+       --analysis-file "output/scene_screenshots/<run-id>/scene-analysis.json" \
+       --thumb-crops-dir "temp/thumb_src_<product>" \
+       --colab-notebook-id "<DRIVE_COLAB_NOTEBOOK_FILE_ID>"
+     ```
+  3. Share the actionable `Colab GPU Pipeline Notebook` link card and instruct the user:
+     - Select **`Runtime → Change runtime type → T4 GPU`** (or **`L4 GPU`**) — Google removed the manual `Background execution` checkbox, so GPU type is the only setting needed.
+     - Click **`Runtime → Run all`** (approve Drive mount when prompted).
+     - **Harmless UI notices:** Any `"Saving failed"` banner at the top only applies to notebook log autosave (rendered MP4s and thumbnails still write directly to `Product Videos/<Product>/9 Styles/` & `Thumbnails/`). On mobile, switching apps may briefly flash `"Runtime disconnected"` and automatically reconnect/continue on return; once finished, Cell 6 intentionally disconnects via `runtime.unassign()` so zero idle CCUs are burned.
 
-Report the output, notes, plan, final scene record and screenshots, duration and technical
-specifications, selected strategy, review results, and any unresolved issues. Report checks that
-could not be completed; do not treat Gemini's notes as proof of unseen details.
+## 5. User review & TikTok draft upload (post-render two-step prompt)
 
-**User review & social media upload (post-render two-step prompt):** Once final rendering (and
-captions / final review, if enabled) is complete and the output video is ready:
-1. Present the finished video path and summary, and prompt the user via `ask_question` to **review
-   the rendered video** before deciding on TikTok upload (e.g., `I've reviewed the video — ready for
-   TikTok upload options` vs `Done — no upload / I'd like edits`).
-2. **After** the user confirms they have reviewed the video and wants to proceed to upload options,
-   run `python tiktok_upload.py --list-accounts` and prompt via `ask_question` for:
-   - **TikTok draft upload:** `Do not upload to TikTok (Recommended, default)`, `Upload as a draft to TikTok - (<display_name>)` for each account, or `Upload as a draft to TikTok - (All accounts)` when 2+ accounts exist.
-   - **Post caption language:** `Taglish (Recommended, default)`, `English`, or `Filipino`.
-   Only if the user chooses to upload, prepare the caption (in the selected language) and hashtags using
-   `tiktok-draft-upload` and run `python tiktok_upload.py "<final_video>" --account <selection>` for
-   the selected account(s).
+Once final rendering (and optional thumbnails / captions / review) is complete:
+1. Present the finished video path(s) (and Google Drive preview links if uploaded) and prompt the
+   user via `ask_question` to **review the rendered videos** before deciding on TikTok upload.
+2. **After** the user confirms they want to upload to TikTok, run `python tiktok_upload.py --list-accounts`
+   and prompt via `ask_question` for target account(s) and caption language (`Taglish (Recommended, default)`,
+   `English`, `Filipino`).
+3. Follow `tiktok-draft-upload`:
+   - Write **1 single short, relatable, curiosity-driven sentence per video (no fluff, no salesy/corny
+     wording, no emojis, no em-dashes)** + **max 5 all-lowercase hashtags**, always presented in
+     individual copyable ` ```text ... ``` ` blocks.
+   - Upload via `python tiktok_upload.py "<final_video>" --account <id>`.
+   - **Never delete `.env`**. If TikTok returns `spam_risk_too_many_pending_share`, report which
+     videos succeeded vs which are queued, and tell the user to open/clear pending inbox draft
+     notifications in the TikTok app before retrying the remaining uploads.

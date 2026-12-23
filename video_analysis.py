@@ -25,48 +25,66 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 MODEL = "gemini-3.5-flash"
 WINDOW_SECONDS = 60.0
-VIDEO_FPS = 1.0
+VIDEO_FPS = 2.0
 CONTENT_LAYERS = ("frames",)
 MAX_OUTPUT_TOKENS = 4096
-THINKING_LEVEL = "minimal"
+THINKING_LEVEL = "low"
 POLL_TIMEOUT_SECONDS = 300
 BATCH_POLL_TIMEOUT_SECONDS = 3600
 PROMPT = (
     "Imagine yourself as a viewer scrolling through short-form TikTok/Reels product videos. "
     "Analyze the video section as concise editing evidence. Describe visible actions, "
-    "distinct product parts and views, framing, repetitions, accidental movements, blocked "
-    "product views, and failed takes. Mark uncertain footage uncertain, never invent detail. "
+    "distinct product parts, camera angles, shot scales, framing, repetitions, accidental movements, "
+    "blocked product views, and failed takes. Mark uncertain footage uncertain, never invent detail. "
     "Return short segments in chronological order. start_sec and end_sec must be seconds "
     "relative to the beginning of the supplied section, not the original video. "
-    "Decide how long each kept scene should be so it clearly shows what is happening—never less than "
-    "1.0 second (no sub-second glimpses), typically around 1.5 to 3.0 seconds. Do not force a scene "
-    "to 1 second if 1 second is too short; give it enough time (even over 3 seconds if necessary) "
-    "when you judge that extra length is genuinely good for the viewer. "
+    "Decide how long each kept scene should be so it clearly shows what is happening—generally "
+    "around 1.0 to 2.5 seconds (up to 3.0 seconds by default), and allow snappy 0.8 to 1.2 second "
+    "clips for crisp quick actions such as an immediate entry of the product into frame. Do not "
+    "force a scene to 1 second if 1 second is too short; give it enough time (even over 3 seconds "
+    "if necessary) when you judge that extra length is genuinely good for the viewer. "
     "Think like a viewer and question yourself on every scene: is this scene too fast to clearly "
     "see what is happening, or too slow to keep the viewer's interest? End each scene only once "
-    "the action has been clearly shown and makes sense. "
-    "Include only high-value, distinct product features, views, or demonstrations that show something "
-    "meaningfully different; set keep=false for unnecessary filler, minor angle shifts, or duplicates. "
-    "Exclude all lead-in, trailing, or transitional hand motion—such as moving, lifting, rotating, "
-    "or flipping the product into frame between views—by marking it keep=false (discard_reason='setup') "
-    "so edits cut directly to each clear reveal (for example, cutting straight to the bottom view "
-    "and then straight to the top view without showing the hand repositioning it in between). "
-    "The main product must actually be present and properly framed throughout every kept segment: "
-    "never keep frames where the product is absent (e.g., an empty desk or coaster) or still being "
-    "brought/lowered into frame, and for placement/hero shots, start only once the product is already "
-    "settled properly in place and cleanly framed. "
+    "the action or product view has been clearly shown and makes sense. "
+    "Cover as many distinct product angles and shot scales as possible: keep distinct camera angles "
+    "and shot scales (wide, medium, close-up detail, front, 45-degree, side, back, top, bottom) as "
+    "separate usable shots (keep=true), even when showcasing the same product or feature from a "
+    "different perspective—each will be tightly trimmed to snappy pacing for rich visual variety. "
+    "Do NOT discard an angle change when the background or camera perspective noticeably changes; "
+    "only treat a view as a minor angle shift or duplicate (discard_reason='repetitive', keep=false) "
+    "when the camera angle, framing, and background are ~90% or more the same (nearly identical "
+    "same-angle retake). "
+    "Recognize product entry into frame as a valid quick action, BUT NEVER start the clip while the "
+    "frame is still empty (no product visible) and NEVER include an empty-frame jump cut before the "
+    "product appears: trim start_sec into mid-entry right AFTER the product has already entered the "
+    "frame and is moving smoothly into place, tagging that crisp mid-entry action as keep=true "
+    "(usability='usable', discard_reason='none', e.g., 'product mid-entry landing onto desk'). By "
+    "contrast, mark empty lead-in frames or clumsy, slow, or meandering transitional hand motion—such "
+    "as fumbling, blocking the lens, or awkwardly readjusting between views—as keep=false "
+    "(discard_reason='setup' or 'dead_air'). Do NOT mark clean, intentional showcase angles—such as "
+    "steady static product views, clean angle holds, detail reveals, or smooth deliberate camera "
+    "pans/tilts—as setup or dead_air; mark them keep=true, usability='usable'. "
+    "For static/no-action showcase shots (just showing the product without an entry/demo action), "
+    "keep ONLY the consistent, rock-steady middle portion with no camera shaking and no product "
+    "entering or exiting the frame. "
     "Use the full section and set keep=false with discard_reason for any segment where the product is "
     "blocked, a demo fails, wobbles awkwardly, fumbles, or stops halfway without completing cleanly "
     "(such as a lid/latch/spout not snapping open or shut, or a handle/base demo not clearly showing "
-    "the intended action—set discard_reason='fail'), nothing is happening or the hand merely pauses "
-    "holding a part still mid-action (set discard_reason='dead_air' even for 1-2s mid-action pauses "
-    "between opening and closing), or it is setup or repetition (mark usability skippable or "
-    "repetitive accordingly). Set keep=true and discard_reason='none' only for clean, complete, "
-    "active product demonstrations or views (including clean full, clear views of the product "
-    "suitable for closing shots). "
-    "Identify 1-3 strong hook candidate moments (scroll-stopping opening, striking reveal, or "
-    "standout product action) by setting is_hook=true on those kept segments; if no clear hook "
-    "exists, leave is_hook=false on all segments so the editor proceeds with the default opening. "
+    "the intended action—set discard_reason='fail'), there is genuine wasted dead air (lingering "
+    "empty frame with no quick entry, waiting before starting an action, or an awkward 1-2s "
+    "mid-action pause holding a part still between opening and closing—set discard_reason='dead_air', "
+    "NOT for clean static product angle or beauty shots), or it is accidental setup or a same-angle "
+    "retake (~90%+ same background and framing—mark usability skippable or repetitive accordingly). "
+    "Set keep=true and discard_reason='none' for clean quick product-entry actions, complete product "
+    "demonstrations, intentional showcase angles, smooth camera pans/tilts, distinct shot scales, "
+    "and clean full views of the product suitable for closing shots. "
+    "Identify 1-3 strong, visually appealing hook candidate moments (clean, well-lit, well-centered "
+    "scroll-stopping reveal or standout product action showing the recognizable unwrapped product) "
+    "by setting is_hook=true on those kept segments. NEVER set is_hook=true on ugly or poorly "
+    "composed shots (such as extreme zoomed-in clips showing only ~1/4 of the product like a tight "
+    "rim water pour, poor/dim lighting, or an uncentered/awkwardly cropped product) and NEVER set "
+    "is_hook=true on unboxing, box flaps, or removing an item from plastic/packaging; if no clean "
+    "strong hook exists, leave is_hook=false on all segments. "
     "A segment boundary at the section edge does not imply the action is complete."
 )
 
@@ -550,7 +568,7 @@ def main() -> int:
     parser.add_argument("sources", nargs="+", type=Path, help="Local videos, in source order")
     parser.add_argument("--output", required=True, type=Path, help="New JSON output path")
     parser.add_argument("--cache-dir", type=Path, default=Path("temp") / "gemini-analysis-cache")
-    parser.add_argument("--fps", type=float, default=VIDEO_FPS, help="Video sampling FPS (default: 1.0)")
+    parser.add_argument("--fps", type=float, default=VIDEO_FPS, help="Video sampling FPS (default: 2.0)")
     parser.add_argument("--window-seconds", type=float, default=WINDOW_SECONDS, help="Target window size in seconds (default: 120.0)")
     parser.add_argument("--no-scene-chunking", action="store_true", help="Disable FFmpeg scene-cut window alignment")
     parser.add_argument("--explicit-cache", action="store_true", help="Create an explicit Gemini context cache for the uploaded video")
