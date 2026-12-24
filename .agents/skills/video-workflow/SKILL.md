@@ -315,9 +315,12 @@ the separate **`graphic-designer`** agent (`.agents/agents/graphic-designer.md`,
    - **Real desk setup retained across all accounts**, adapting female accounts (e.g., **Mary Jane**)
      with **naturally feminine slender hands** and **clean, soft neutral-white background lighting**
      (vs warm-amber lighting & natural masculine hands for **Armando** / **Jayson**).
-   - **Creamy `85mm f/1.2` background bokeh**, strong subject pop, and **spotless dust/lint/smudge
-     removal** (in prompts + optional local Python/Pillow speck cleanup at $0 via `--clean-dust`),
-     plus mandatory visual QA before delivery.
+   - **Creamy `85mm f/1.2` background bokeh**, strong subject pop, **spotless dust/lint/smudge
+     removal** (`--clean-dust`), and **$0 photorealistic AI upscaling (`4x_NMKD-Siax_200k` + DSLR
+     micro-texture finish via `upscale_thumbnails.py` / `generate_thumbnails.py --upscale` /
+     `colab_gpu_thumbnails.py`)** whenever cropping/re-centering shrinks a thumbnail below
+     `1080×1920` (avoiding blurry Lanczos or waxy Real-ESRGAN smoothing), plus mandatory visual QA
+     before delivery.
 
 ## 4.5. Google Drive Delivery Layout (Source Product Folder Root)
 

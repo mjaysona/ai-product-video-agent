@@ -121,12 +121,39 @@ def enhance_thumbnail(
     clean_dust: bool = True,
     mask_backend: str = "auto",
     rembg_session: object | None = None,
+    ai_upscale: bool = True,
+    upscaler_bundle: tuple[object, str] | None = None,
+    upscale_device: str = "auto",
 ) -> dict:
-    """Apply 1:1 optical f/1.2 bokeh, persona lighting, dust removal, and 1080x1920 upscale."""
+    """Apply photorealistic AI upscale (when smaller than target), 1:1 optical f/1.2 bokeh, persona lighting, and dust removal."""
     resolved_persona = (persona or "").strip().lower() or infer_persona_from_filename(input_path.name)
     src = Image.open(input_path).convert("RGB")
+    upscale_backend = "none"
+
     if target_size and src.size != target_size:
-        src = src.resize(target_size, Image.LANCZOS)
+        needs_upscale = src.size[0] < target_size[0] or src.size[1] < target_size[1]
+        if needs_upscale and ai_upscale:
+            try:
+                import upscale_thumbnails
+
+                if upscaler_bundle is not None or upscale_thumbnails.is_torch_available():
+                    src, up_meta = upscale_thumbnails.upscale_image_photoreal(
+                        src,
+                        target_size=target_size,
+                        model_bundle=upscaler_bundle,
+                        device=upscale_device,
+                        camera_finish=True,
+                    )
+                    upscale_backend = f"{up_meta['model']} ({up_meta['device']})"
+                else:
+                    src = src.resize(target_size, Image.LANCZOS)
+                    upscale_backend = "lanczos_fallback"
+            except Exception:
+                src = src.resize(target_size, Image.LANCZOS)
+                upscale_backend = "lanczos_fallback"
+        else:
+            src = src.resize(target_size, Image.LANCZOS)
+            upscale_backend = "lanczos"
 
     # 1. Exact foreground product mask
     fg_mask, used_backend = compute_foreground_mask(
@@ -159,6 +186,7 @@ def enhance_thumbnail(
         "output_path": str(output_path),
         "persona": resolved_persona,
         "mask_backend": used_backend,
+        "upscale_backend": upscale_backend,
         "resolution": f"{composited.size[0]}x{composited.size[1]}",
         "dust_specks_removed": dust_removed,
     }
@@ -172,6 +200,8 @@ def process_directory(
     target_size: tuple[int, int] = DEFAULT_TARGET_SIZE,
     clean_dust: bool = True,
     mask_backend: str = "auto",
+    ai_upscale: bool = True,
+    upscale_device: str = "auto",
     build_qa_sheet: bool = True,
 ) -> dict:
     """Process all dead-centered 9:16 thumbnails in input_dir into output_dir."""
@@ -196,6 +226,24 @@ def process_directory(
             if mask_backend in ("rembg", "birefnet"):
                 raise
 
+    # Reuse a single 4x_NMKD-Siax_200k upscaler model across the batch if any input is smaller than target_size
+    upscaler_bundle = None
+    if ai_upscale and target_size:
+        any_smaller = False
+        for fp in files:
+            with Image.open(fp) as probe_im:
+                if probe_im.size[0] < target_size[0] or probe_im.size[1] < target_size[1]:
+                    any_smaller = True
+                    break
+        if any_smaller:
+            try:
+                import upscale_thumbnails
+
+                if upscale_thumbnails.is_torch_available():
+                    upscaler_bundle = upscale_thumbnails.load_upscaler_model(device=upscale_device)
+            except Exception:
+                upscaler_bundle = None
+
     output_dir.mkdir(parents=True, exist_ok=True)
     results: list[dict] = []
     out_paths: list[Path] = []
@@ -209,6 +257,9 @@ def process_directory(
             clean_dust=clean_dust,
             mask_backend=mask_backend,
             rembg_session=rembg_session,
+            ai_upscale=ai_upscale,
+            upscaler_bundle=upscaler_bundle,
+            upscale_device=upscale_device,
         )
         results.append(res)
         out_paths.append(dest)
@@ -223,7 +274,10 @@ def process_directory(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="GPU-accelerated optical f/1.2 bokeh, persona lighting, dust removal, and 1080x1920 upscale for 9:16 thumbnails."
+        description=(
+            "GPU-accelerated photorealistic AI upscale (4x_NMKD-Siax_200k + DSLR finish), "
+            "optical f/1.2 bokeh, persona lighting, and dust removal for 9:16 thumbnails."
+        )
     )
     parser.add_argument("--input-dir", required=True, type=Path, help="Directory of dead-centered 9:16 reference crops")
     parser.add_argument("--output-dir", required=True, type=Path, help="Output directory for enhanced thumbnails")
@@ -236,6 +290,8 @@ def main(argv: list[str] | None = None) -> int:
         default="auto",
         help="Foreground segmentation backend (default: auto -> BiRefNet on GPU, center fallback on CPU)",
     )
+    parser.add_argument("--no-ai-upscale", action="store_true", help="Disable 4x_NMKD-Siax_200k AI upscaling (use Lanczos)")
+    parser.add_argument("--upscale-device", choices=("auto", "cuda", "cpu"), default="auto", help="Device for AI upscaler (default: auto)")
     parser.add_argument("--no-dust-clean", action="store_true", help="Skip local dust/lint speck removal")
     parser.add_argument("--no-qa-sheet", action="store_true", help="Skip generating centering_qa_sheet.jpg")
     args = parser.parse_args(argv)
@@ -247,6 +303,8 @@ def main(argv: list[str] | None = None) -> int:
         target_size=(args.width, args.height),
         clean_dust=not args.no_dust_clean,
         mask_backend=args.mask_backend,
+        ai_upscale=not args.no_ai_upscale,
+        upscale_device=args.upscale_device,
         build_qa_sheet=not args.no_qa_sheet,
     )
     print(json.dumps(out, indent=2))

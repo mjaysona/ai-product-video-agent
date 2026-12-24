@@ -106,12 +106,13 @@ By default, the agent generates **3 distinct muted videos per account (9 total)*
        --hwaccel auto \
        --output "output/01_Account1_Slow_V1.mp4"
      ```
-   - Generate, QA-check centering, dust-clean, or GPU-enhance 9:16 bokeh thumbnails (`gemini-3.1-flash-lite-image` at `1K`, `--batch` 50%-off, `$0` `--qa-sheet` crosshair grid, `$0` `--clean-dust` Pillow pass, or `$0` Colab GPU BiRefNet optical bokeh):
+   - Generate, QA-check centering, dust-clean, photorealistically AI-upscale (`4x_NMKD-Siax_200k` + DSLR micro-texture finish at `$0` — zero plastic/waxy smoothing), or GPU-enhance 9:16 bokeh thumbnails:
      ```bash
      python generate_thumbnails.py "temp/thumbnail_spec.json" --output-dir "output/thumbnails" --skip-existing --delay 5
      python generate_thumbnails.py "temp/thumbnail_spec.json" --output-dir "output/thumbnails" --skip-existing --batch
      python generate_thumbnails.py --qa-sheet "output/thumbnails"
      python generate_thumbnails.py --clean-dust "output/thumbnails"
+     python generate_thumbnails.py --upscale "output/thumbnails" --only-if-smaller
      python colab_gpu_thumbnails.py --input-dir "temp/thumb_crops" --output-dir "output/thumbnails"
      ```
    - **Google Colab GPU 1-Click Pipeline ([`colab_pipeline.ipynb`](colab_pipeline.ipynb)):** At the start of every run, the agent prompts whether to render here on the cloud VM (hands-free, best for 1–3 quick tests) or via **Google Colab GPU** (~2–3× faster for full 9-video + 9-thumbnail batches using Google AI Pro's 200 monthly CCUs). When Colab is chosen, stage plans + crops and pre-configure the notebook in one command, then open Colab (`Runtime → Change runtime type → T4 GPU` or `L4 GPU`) and click **Runtime → Run all** (ignore any harmless `"Saving failed"` notebook-log autosave banner; MP4s/thumbnails write directly to `Product Videos/<Product>/9 Styles/` and `Thumbnails/`, and `runtime.unassign()` disconnects automatically so zero idle compute units are burned):

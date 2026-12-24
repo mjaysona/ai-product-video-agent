@@ -805,6 +805,23 @@ def main(argv: list[str] | None = None) -> int:
         help="Run local $0 Pillow dust/lint removal on an image file or directory of JPG/PNG thumbnails",
     )
     parser.add_argument(
+        "--upscale",
+        type=Path,
+        default=None,
+        help="Run free photorealistic AI upscale (4x_NMKD-Siax_200k + DSLR finish -> 1080x1920) on an image file or directory",
+    )
+    parser.add_argument(
+        "--upscale-device",
+        choices=("auto", "cuda", "cpu"),
+        default="auto",
+        help="Compute device for --upscale (default: auto -> CUDA GPU if available, else CPU)",
+    )
+    parser.add_argument(
+        "--only-if-smaller",
+        action="store_true",
+        help="With --upscale, skip images already >= 1080x1920",
+    )
+    parser.add_argument(
         "--qa-sheet",
         type=Path,
         default=None,
@@ -817,6 +834,18 @@ def main(argv: list[str] | None = None) -> int:
         help="Output image path for --qa-sheet (default: <qa-sheet>/centering_qa_sheet.jpg)",
     )
     args = parser.parse_args(argv)
+
+    if args.upscale is not None:
+        import upscale_thumbnails
+
+        res = upscale_thumbnails.upscale_path(
+            args.upscale,
+            args.output_dir,
+            device=args.upscale_device,
+            only_if_smaller=args.only_if_smaller,
+        )
+        print(json.dumps(res, indent=2))
+        return 0
 
     if args.qa_sheet is not None:
         src = args.qa_sheet
@@ -841,7 +870,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.output_dir is None:
-        parser.error("--output-dir is required unless --clean-dust or --qa-sheet is used.")
+        parser.error("--output-dir is required unless --clean-dust, --qa-sheet, or --upscale is used.")
 
     if args.batch_poll:
         out = poll_batch_job(
@@ -855,7 +884,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.spec is None:
-        parser.error("spec is required unless --batch-poll, --clean-dust, or --qa-sheet is specified.")
+        parser.error("spec is required unless --batch-poll, --clean-dust, --qa-sheet, or --upscale is specified.")
 
     out = generate_batch(
         spec_path=args.spec,
