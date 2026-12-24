@@ -222,6 +222,56 @@ class TestRenderVideo(unittest.TestCase):
         too_long_entry = {"start_sec": 10.0, "end_sec": 13.0, "is_entry": True}
         self.assertEqual(len(render_video.validate_style_plan([too_long_entry], "account1_slow_v1")), 1)
 
+    def test_same_angle_multi_item_sequence_account_speeds_and_validation(self) -> None:
+        import video_analysis
+
+        # Account-aware default speeds inside an action_sequence_group:
+        # Slow -> 1.0x (and strips fade between beats), Normal -> 1.4x, Fast -> 1.5x
+        beat1 = {"start_sec": 10.0, "end_sec": 10.7, "action_sequence_group": "bag_drop_1", "transition_out": "fade"}
+        beat2 = {"start_sec": 12.0, "end_sec": 12.7, "action_sequence_group": "bag_drop_1", "is_sequence_last": True, "transition_out": "fade"}
+
+        slow_b1 = render_video.resolve_clip_settings(beat1, index=0, total=3, style="account1_slow_v1")
+        slow_b2 = render_video.resolve_clip_settings(beat2, index=1, total=3, style="account1_slow_v1")
+        norm_b1 = render_video.resolve_clip_settings(beat1, index=0, total=3, style="account3_normal_v1")
+        fast_b1 = render_video.resolve_clip_settings(beat1, index=0, total=3, style="account2_fast_v1")
+
+        self.assertEqual(slow_b1["speed"], 1.0)
+        self.assertIsNone(slow_b1["transition_out"])  # forced instant hard cut inside sequence!
+        self.assertEqual(slow_b2["transition_out"], "fade")  # fade allowed after final item lands
+        self.assertEqual(norm_b1["speed"], 1.4)
+        self.assertEqual(fast_b1["speed"], 1.5)
+
+        # Validation: 2+ rapid beats (0.5s output) pass V1 ONLY when sharing action_sequence_group and hard-cutting
+        valid_seq = [
+            {"start_sec": 10.0, "end_sec": 10.7, "action_sequence_group": "bag_drop_1", "transition_out": "none"},
+            {"start_sec": 12.0, "end_sec": 12.7, "action_sequence_group": "bag_drop_1", "transition_out": "fade"},
+        ]
+        self.assertEqual(render_video.validate_style_plan(valid_seq, "account1_slow_v1"), [])
+        self.assertEqual(render_video.validate_style_plan(valid_seq, "account3_normal_v1"), [])
+
+        # Mid-sequence fade MUST fail validation
+        bad_fade_seq = [
+            {"start_sec": 10.0, "end_sec": 10.7, "action_sequence_group": "bag_drop_1", "transition_out": "fade"},
+            {"start_sec": 12.0, "end_sec": 12.7, "action_sequence_group": "bag_drop_1", "transition_out": "none"},
+        ]
+        self.assertEqual(len(render_video.validate_style_plan(bad_fade_seq, "account1_slow_v1")), 1)
+
+        # Single isolated clip with action_sequence_group does NOT qualify (still must meet 0.8s V1 min)
+        solo_seq = [{"start_sec": 10.0, "end_sec": 10.5, "action_sequence_group": "bag_drop_1"}]
+        self.assertEqual(len(render_video.validate_style_plan(solo_seq, "account1_slow_v1")), 1)
+
+        # video_analysis.summarize_action_sequences groups >=2 kept segments and ignores singletons
+        summary = video_analysis.summarize_action_sequences([
+            {"start_sec": 10.0, "end_sec": 11.2, "action_sequence_group": "bag_drop_1"},
+            {"start_sec": 12.0, "end_sec": 13.4, "action_sequence_group": "bag_drop_1"},
+            {"start_sec": 20.0, "end_sec": 21.5, "action_sequence_group": "solo_tag"},
+            {"start_sec": 30.0, "end_sec": 32.0, "action_sequence_group": ""},
+        ])
+        self.assertEqual(len(summary), 1)
+        self.assertEqual(summary[0]["group"], "bag_drop_1")
+        self.assertEqual(summary[0]["count"], 2)
+        self.assertEqual((summary[0]["window_start_sec"], summary[0]["window_end_sec"]), (10.0, 13.4))
+
 
 if __name__ == "__main__":
     unittest.main()

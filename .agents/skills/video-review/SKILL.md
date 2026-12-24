@@ -59,6 +59,11 @@ Compare the plan with the notes, user instruction, and any targeted evidence:
     start mid-entry right AFTER the product has already entered the frame, run fast at **`1.5x`**
     via `"is_entry": true` / `"speed": 1.5`, and land cleanly inside `0.8–1.2s` rendered duration
     for Account 1 V1 & Account 3 V1).
+  - **Fail** if a **same-angle multi-item action sequence** (2+ clips performing the same action
+    from the exact same camera angle/position where only the item changes) was wrongly discarded as
+    `repetitive`, includes fades or slow lingering hand pull-backs between items instead of instant
+    hard cuts right when each item lands, fails to use account-aware speed (`1.0x` Slow / `1.4x`
+    Normal / `1.5x+` Fast), or groups clips whose camera angle actually changed.
   - **Fail** if Account 1 V2 or V3 stretches shaky/active hand-motion clips to `3.0s` (`3.0s` holds
     are allowed only on still, shake-free shots).
   - **Fail** if `account2_fast_v3` has fewer than **`3` (`3–4` expected) reverse-playback

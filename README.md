@@ -67,7 +67,7 @@ Skip this section if you only want local video editing/rendering. To upload draf
 
 ## 9-Style Muted Account Preset Matrix
 
-By default, the agent generates **3 distinct muted videos per account (9 total)** with **varied `1–3` clip opening hooks (`2` ideal, `1` min, `3` max — never ugly/partial/poorly-lit/uncentered shots, never box/plastic/unwrapping)**, **fast `1.5x` mid-entry product actions (starting after the product is already in frame — zero empty lead-in frames)**, **strictly `speed >= 1.0x`**, **100% muted stereo AAC output** (ready for adding TikTok songs in-app), **no clip cap**, and **zero forbidden transitions** (`dissolve`, `pixelize`, `slide*`, `smooth*`):
+By default, the agent generates **3 distinct muted videos per account (9 total)** with **varied `1–3` clip opening hooks (`2` ideal, `1` min, `3` max — never ugly/partial/poorly-lit/uncentered shots, never box/plastic/unwrapping)**, **fast `1.5x` mid-entry product actions (starting after the product is already in frame — zero empty lead-in frames)**, **same-angle multi-item rapid match-cut sequences** (2+ takes of the same action/angle with different items cut instantaneously on action completion at account-aware speeds: `1.0x` Slow, `1.4x` Normal, `1.5x` Fast, verified via `$0` `0.1s` contact sheets), **strictly `speed >= 1.0x`**, **100% muted stereo AAC output** (ready for adding TikTok songs in-app), **no clip cap**, and **zero forbidden transitions** (`dissolve`, `pixelize`, `slide*`, `smooth*`):
 
 | Account & Pacing | Preset (`--style`) | Label | Key Behavior |
 |---|---|---|---|
@@ -96,6 +96,10 @@ By default, the agent generates **3 distinct muted videos per account (9 total)*
    - Analyze footage:
      ```bash
      python video_analysis.py "input/product.mp4" --output "output/scene_screenshots/run-id/scene-analysis.json"
+     ```
+   - Extract a `$0` `0.1s` labeled contact sheet to pick frame-accurate timestamps for a same-angle multi-item sequence:
+     ```bash
+     python render_video.py --sequence-sheet "input/product.mp4" --seq-start 41.5 --seq-end 55.8 --output "temp/seq_bag_drop.jpg"
      ```
    - Render an edit plan using any of the 9 account style presets (CPU `libx264`, NVIDIA GPU `h264_nvenc`, or `--hwaccel auto`):
      ```bash

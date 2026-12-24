@@ -53,7 +53,15 @@ PROMPT = (
     "Do NOT discard an angle change when the background or camera perspective noticeably changes; "
     "only treat a view as a minor angle shift or duplicate (discard_reason='repetitive', keep=false) "
     "when the camera angle, framing, and background are ~90% or more the same (nearly identical "
-    "same-angle retake). "
+    "same-angle retake) AND the exact same item/action is repeated. "
+    "IMPORTANT — Same-angle multi-item action sequences: check for 2 or more clips performing the "
+    "EXACT SAME action from the EXACT SAME camera angle and camera position where ONLY the item "
+    "changes (for example, dropping different items one by one into a bag, or placing different "
+    "items into a pocket). Verify the camera angle/position truly stays the same; if so, DO NOT "
+    "discard those takes as repetitive—mark ALL of them keep=true (usability='usable', "
+    "discard_reason='none') and tag every clip in that sequence with the same short "
+    "action_sequence_group label (e.g., 'bag_drop_1', 'pocket_insert_1'). Leave "
+    "action_sequence_group='' for normal clips or whenever the camera angle/position changes. "
     "Recognize product entry into frame as a valid quick action, BUT NEVER start the clip while the "
     "frame is still empty (no product visible) and NEVER include an empty-frame jump cut before the "
     "product appears: trim start_sec into mid-entry right AFTER the product has already entered the "
@@ -75,9 +83,10 @@ PROMPT = (
     "mid-action pause holding a part still between opening and closing—set discard_reason='dead_air', "
     "NOT for clean static product angle or beauty shots), or it is accidental setup or a same-angle "
     "retake (~90%+ same background and framing—mark usability skippable or repetitive accordingly). "
-    "Set keep=true and discard_reason='none' for clean quick product-entry actions, complete product "
-    "demonstrations, intentional showcase angles, smooth camera pans/tilts, distinct shot scales, "
-    "and clean full views of the product suitable for closing shots. "
+    "Set keep=true and discard_reason='none' for clean quick product-entry actions, same-angle "
+    "multi-item action sequences, complete product demonstrations, intentional showcase angles, "
+    "smooth camera pans/tilts, distinct shot scales, and clean full views of the product suitable "
+    "for closing shots. "
     "Identify 1-3 strong, visually appealing hook candidate moments (clean, well-lit, well-centered "
     "scroll-stopping reveal or standout product action showing the recognizable unwrapped product) "
     "by setting is_hook=true on those kept segments. NEVER set is_hook=true on ugly or poorly "
@@ -99,6 +108,7 @@ class Segment(BaseModel):
     usability: Literal["usable", "skippable", "repetitive", "uncertain"]
     keep: bool
     is_hook: bool = Field(default=False)
+    action_sequence_group: str = Field(default="", max_length=64)
     discard_reason: Literal["none", "blocked", "fail", "dead_air", "setup", "repetitive", "uncertain"]
 
 
@@ -477,6 +487,30 @@ def run_batch_sections(
     return results
 
 
+def summarize_action_sequences(kept_segments: list[dict]) -> list[dict]:
+    """Group kept segments sharing a non-empty action_sequence_group (only groups with >= 2 items)."""
+    grouped: dict[str, list[dict]] = {}
+    for seg in kept_segments:
+        grp = str(seg.get("action_sequence_group") or "").strip()
+        if not grp:
+            continue
+        grouped.setdefault(grp, []).append(seg)
+    summary: list[dict] = []
+    for grp, items in grouped.items():
+        if len(items) < 2:
+            continue
+        summary.append(
+            {
+                "group": grp,
+                "count": len(items),
+                "window_start_sec": round(min(float(s["start_sec"]) for s in items), 3),
+                "window_end_sec": round(max(float(s["end_sec"]) for s in items), 3),
+                "segments": items,
+            }
+        )
+    return summary
+
+
 def analyze_sources(
     paths: list[Path],
     cache_dir: Path,
@@ -553,6 +587,7 @@ def analyze_sources(
                 "segments": segments,
                 "kept_segments": kept_segments,
                 "hook_segments": [s for s in kept_segments if s.get("is_hook")],
+                "action_sequence_groups": summarize_action_sequences(kept_segments),
             }
         )
     return {

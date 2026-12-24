@@ -139,6 +139,27 @@ subtitles or captions unless the user explicitly specifies in their instruction 
   is gliding/landing smoothly into place, and render entry shots fast at **`1.5x`** (set
   `"is_entry": true` or `"speed": 1.5` — e.g., `~1.2–1.8s` raw @ `1.5x` → `0.8–1.2s` output for
   Account 1 V1 & Account 3 V1).
+- **Same-angle multi-item rapid action sequences (2-stage workflow, account-aware pacing):**
+  When the footage contains **2 or more repeated takes** of the **exact same action** from the
+  **exact same camera angle and camera position** where **ONLY the item changes** (e.g., dropping
+  phone → wallet → keys → tumbler into a bag, or sliding different items into a pocket):
+  1. **Strict same-angle check & no repetitive discard:** Only group clips when the camera angle
+     and position truly stay locked/unchanged (if the angle changes, treat them as normal
+     separate-angle clips). Do **NOT** discard them as `repetitive` — tag all takes in the group
+     with the same `"action_sequence_group"` label (e.g., `"bag_drop_1"`).
+  2. **Mandatory `0.1s` frame-strip timing check ($0):** Because Gemini samples at `2.0 fps`
+     (`0.5s` step), ALWAYS run `python render_video.py --sequence-sheet "<source.mp4>" --seq-start <s1> --seq-end <s2> --output "temp/seq_<group>.jpg"` and inspect it via `view_file` to pick the exact **mid-drop start frame** (no empty hand reach) and **exact action-completion cut frame** (the instant the item drops/lands) for every item.
+  3. **Rapid action-completion switching (ONLY for the grouped sequence):** Use **100% instant hard
+     cuts** between items (zero fades, zero lingering hand pull-back), allowing individual beats as
+     short as `~0.35–0.9s` ONLY inside that grouped sequence, with **account-aware speeds**
+     (`render_video.py` applies these automatically when `"action_sequence_group"` has `>= 2`
+     clips):
+     - **Account 1 (Slow):** `1.0x` natural speed, tight drop-to-drop hard cuts (`~0.6–0.9s`/item).
+     - **Account 2 (Fast):** `1.5x` (or `1.5x–2.0x` on V3) rapid-fire cuts (`~0.35–0.65s`/item).
+     - **Account 3 (Normal):** `1.4x` (`1.3x–1.5x`) snappy cuts (`~0.45–0.75s`/item).
+     Hold an extra `~0.2–0.3s` on the **final item** (or cut directly into closing/zipping the bag)
+     so the montage lands cleanly, then resume the account's normal preset rules for the rest of
+     the video.
 - **Forbidden transitions (NEVER use):** NEVER use `dissolve`, `pixelize`, or slide/smooth
   transitions (`slideleft`, `slideright`, `slideup`, `slidedown`, `smoothleft`, `smoothright`,
   `smoothup`, `smoothdown`) under any circumstance.

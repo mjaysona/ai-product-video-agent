@@ -42,6 +42,12 @@ FORBIDDEN_TRANSITIONS = {
 }
 DEFAULT_FAST_SPEED = 1.5
 DEFAULT_ENTRY_SPEED = 1.5
+DEFAULT_SEQUENCE_SPEED_BY_PACE: dict[str, float] = {
+    "slow": 1.0,
+    "normal": 1.4,
+    "fast": 1.5,
+}
+DEFAULT_SEQUENCE_MIN_OUT_SEC = 0.30
 DEFAULT_FAST_ZOOM_MAX = 1.14
 DEFAULT_XFADE_DURATION = 0.18
 DEFAULT_EDGE_GUARD_THRESHOLD = 6.5
@@ -165,20 +171,47 @@ def validate_style_plan(clips: list[dict], style: str | None, *, tol: float = 0.
     preset = STYLE_PRESETS[style]
     errors: list[str] = []
 
+    # Count clips per non-empty action_sequence_group (only >= 2 clips qualify as a rapid multi-item sequence)
+    seq_counts: dict[str, int] = {}
+    for c in clips:
+        grp = str(c.get("action_sequence_group") or "").strip()
+        if grp:
+            seq_counts[grp] = seq_counts.get(grp, 0) + 1
+    qualified_groups = {g for g, cnt in seq_counts.items() if cnt >= 2}
+
+    # Forbid mid-sequence fade transitions between consecutive beats in the same action_sequence_group
+    for idx, c in enumerate(clips):
+        grp = str(c.get("action_sequence_group") or "").strip()
+        if grp not in qualified_groups:
+            continue
+        next_grp = str(clips[idx + 1].get("action_sequence_group") or "").strip() if idx + 1 < len(clips) else ""
+        trans = str(c.get("transition_out") or "none").strip().lower()
+        if next_grp == grp and trans not in ("", "none", "cut", "hard_cut"):
+            errors.append(
+                f"Clip #{idx + 1} inside action_sequence_group '{grp}' must use an instant hard cut (transition_out='none'), not '{trans}'."
+            )
+
     min_dur = preset.get("clip_min_sec")
     max_dur = preset.get("clip_max_sec")
     if min_dur is not None or max_dur is not None:
         base_speed = float(preset.get("speed", 1.0))
+        pace = str(preset.get("pace", "normal"))
+        seq_speed = DEFAULT_SEQUENCE_SPEED_BY_PACE.get(pace, base_speed)
         for idx, c in enumerate(clips, start=1):
             raw_dur = float(c["end_sec"]) - float(c["start_sec"])
-            eff_speed = float(
-                c.get("speed")
-                or (max(base_speed, DEFAULT_ENTRY_SPEED) if c.get("is_entry") else base_speed)
+            grp = str(c.get("action_sequence_group") or "").strip()
+            in_seq = grp in qualified_groups
+            default_clip_speed = (
+                max(base_speed, seq_speed)
+                if in_seq
+                else (max(base_speed, DEFAULT_ENTRY_SPEED) if c.get("is_entry") else base_speed)
             )
+            eff_speed = float(c.get("speed") or default_clip_speed)
             dur = round(raw_dur / max(eff_speed, 1.0), 3)
-            if min_dur is not None and dur < (min_dur - tol):
+            eff_min_dur = DEFAULT_SEQUENCE_MIN_OUT_SEC if in_seq else min_dur
+            if eff_min_dur is not None and dur < (eff_min_dur - tol):
                 errors.append(
-                    f"Clip #{idx} output duration {dur:.2f}s is shorter than {style} minimum {min_dur:.1f}s."
+                    f"Clip #{idx} output duration {dur:.2f}s is shorter than {style} minimum {eff_min_dur:.2f}s."
                 )
             if max_dur is not None and dur > (max_dur + tol):
                 errors.append(
@@ -672,6 +705,9 @@ def resolve_clip_settings(
     is_last = index == total - 1
     is_static = bool(clip.get("is_static", False))
     is_entry = bool(clip.get("is_entry", False))
+    action_seq_group = str(clip.get("action_sequence_group") or "").strip()
+    in_action_seq = bool(action_seq_group)
+    is_seq_last = bool(clip.get("is_sequence_last", False))
     shot_scale = str(clip.get("shot_scale") or "").strip().lower()
     raw_trans = _validate_transition(clip.get("transition_out"), index + 1)
     vmode = "constant"
@@ -680,10 +716,21 @@ def resolve_clip_settings(
         if style not in STYLE_PRESETS:
             raise ValueError(f"Unknown style preset '{style}'. Valid presets: {', '.join(sorted(STYLE_PRESETS))}")
         preset = STYLE_PRESETS[style]
-        base_speed = max(float(preset["speed"]), DEFAULT_ENTRY_SPEED) if is_entry else float(preset["speed"])
+        preset_speed = float(preset["speed"])
+        if in_action_seq:
+            seq_spd = DEFAULT_SEQUENCE_SPEED_BY_PACE.get(str(preset.get("pace", "normal")), preset_speed)
+            base_speed = max(preset_speed, seq_spd)
+        elif is_entry:
+            base_speed = max(preset_speed, DEFAULT_ENTRY_SPEED)
+        else:
+            base_speed = preset_speed
         speed = float(clip.get("speed") or base_speed)
         zmode = preset["zoom_mode"]
-        transition_out = raw_trans if preset["transitions"] == "fade" else None
+        # Force instant hard cuts between consecutive items inside an action_sequence_group
+        if in_action_seq and not is_seq_last:
+            transition_out = None
+        else:
+            transition_out = raw_trans if preset["transitions"] == "fade" else None
 
         if zmode == "gentle_drift":
             z0, z1 = (1.07, 1.00) if is_last else ((1.00, 1.07) if index % 2 == 0 else (1.07, 1.00))
@@ -778,7 +825,7 @@ def resolve_clip_settings(
             z0, z1, curve = 1.0, 1.0, "linear"
             vmode = "constant"
     elif pace == "fast":
-        base_speed = max(float(fast_speed), DEFAULT_ENTRY_SPEED) if is_entry else float(fast_speed)
+        base_speed = max(float(fast_speed), DEFAULT_ENTRY_SPEED) if (is_entry or in_action_seq) else float(fast_speed)
         speed = float(clip.get("speed") or base_speed)
         if is_last:
             z0, z1, curve = fast_zoom_max, 1.0, "fast_in_settle"
@@ -789,12 +836,17 @@ def resolve_clip_settings(
         transition_out = None
         vmode = "constant"
     else:
-        base_speed = DEFAULT_ENTRY_SPEED if is_entry else 1.0
+        if in_action_seq:
+            base_speed = DEFAULT_SEQUENCE_SPEED_BY_PACE["normal"]
+        elif is_entry:
+            base_speed = DEFAULT_ENTRY_SPEED
+        else:
+            base_speed = 1.0
         speed = float(clip.get("speed") or base_speed)
         z0 = float(framing.get("zoom", 1.0))
         z1 = float(framing.get("zoom_end", z0))
         curve = str(framing.get("zoom_curve") or "linear")
-        transition_out = raw_trans
+        transition_out = None if (in_action_seq and not is_seq_last) else raw_trans
         vmode = str(clip.get("velocity_mode") or "constant")
 
     if speed < 1.0 - 1e-6:
@@ -934,9 +986,29 @@ def render_plan(
 
     use_fades = eff_pace != "fast" and eff_transitions == "fade"
 
+    # Identify qualified (>= 2 clips) same-angle multi-item action_sequence_groups
+    seq_group_counts: dict[str, int] = {}
+    for rc in clips_raw:
+        grp = str(rc.get("action_sequence_group") or "").strip()
+        if grp:
+            seq_group_counts[grp] = seq_group_counts.get(grp, 0) + 1
+    qualified_seq_groups = {g for g, cnt in seq_group_counts.items() if cnt >= 2}
+
     for idx, raw_clip in enumerate(clips_raw):
+        clip_in = dict(raw_clip)
+        grp = str(clip_in.get("action_sequence_group") or "").strip()
+        if grp and grp not in qualified_seq_groups:
+            # Single isolated clip does not qualify as a multi-item sequence
+            clip_in["action_sequence_group"] = ""
+        elif grp in qualified_seq_groups:
+            next_grp = (
+                str(clips_raw[idx + 1].get("action_sequence_group") or "").strip()
+                if idx + 1 < len(clips_raw)
+                else ""
+            )
+            clip_in["is_sequence_last"] = next_grp != grp
         cfg = resolve_clip_settings(
-            raw_clip,
+            clip_in,
             index=idx,
             total=len(clips_raw),
             pace=eff_pace,
@@ -1215,12 +1287,86 @@ def render_plan(
     return result
 
 
+def extract_sequence_contact_sheet(
+    video_path: Path,
+    *,
+    start_sec: float,
+    end_sec: float,
+    output_path: Path,
+    step_sec: float = 0.1,
+    cols: int = 8,
+    tile_width: int = 180,
+) -> dict:
+    """Extract a labeled 0.1s contact sheet for frame-accurate action-sequence cut selection ($0)."""
+    from PIL import Image, ImageDraw
+
+    if end_sec <= start_sec:
+        raise ValueError(f"end_sec ({end_sec}) must be greater than start_sec ({start_sec}).")
+    if step_sec <= 0:
+        raise ValueError("step_sec must be > 0.")
+
+    ffmpeg = _find_binary("ffmpeg")
+    work_dir = output_path.parent / f"_seq_frames_{output_path.stem}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    timestamps: list[float] = []
+    t = float(start_sec)
+    while t <= end_sec + 1e-6:
+        timestamps.append(round(t, 3))
+        t += step_sec
+
+    tiles: list[Image.Image] = []
+    tile_h = int(round(tile_width * 16 / 9))
+    for i, ts in enumerate(timestamps):
+        fp = work_dir / f"f_{i:04d}.jpg"
+        subprocess.run(
+            [
+                ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                "-ss", f"{ts:.3f}", "-i", str(video_path),
+                "-frames:v", "1", "-q:v", "3", str(fp),
+            ],
+            check=True,
+        )
+        with Image.open(fp) as raw_im:
+            im = raw_im.convert("RGB").resize((tile_width, tile_h), Image.Resampling.LANCZOS)
+        draw = ImageDraw.Draw(im)
+        draw.rectangle([0, 0, tile_width, 24], fill=(0, 0, 0))
+        draw.text((6, 5), f"t={ts:.2f}s", fill=(0, 255, 255))
+        tiles.append(im)
+        fp.unlink(missing_ok=True)
+
+    try:
+        work_dir.rmdir()
+    except OSError:
+        pass
+
+    eff_cols = max(1, min(int(cols), len(tiles)))
+    rows = (len(tiles) + eff_cols - 1) // eff_cols
+    sheet = Image.new("RGB", (eff_cols * tile_width, rows * tile_h), (18, 18, 18))
+    for idx, im in enumerate(tiles):
+        sheet.paste(im, ((idx % eff_cols) * tile_width, (idx // eff_cols) * tile_h))
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(output_path, quality=92)
+    return {
+        "video_path": str(video_path),
+        "output_path": str(output_path),
+        "start_sec": round(start_sec, 3),
+        "end_sec": round(end_sec, 3),
+        "step_sec": step_sec,
+        "frames_extracted": len(tiles),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Render a product video edit plan using a signature account style preset or pace mode (speed >= 1.0x)."
     )
-    parser.add_argument("plan", type=Path, help="Path to edit plan JSON")
-    parser.add_argument("--output", required=True, type=Path, help="Output MP4 path")
+    parser.add_argument("plan", nargs="?", type=Path, default=None, help="Path to edit plan JSON (omitted when using --sequence-sheet)")
+    parser.add_argument("--output", required=True, type=Path, help="Output MP4 path (or contact sheet JPG path with --sequence-sheet)")
+    parser.add_argument("--sequence-sheet", type=Path, default=None, help="Source MP4 path to extract a 0.1s labeled contact sheet for action sequence timing")
+    parser.add_argument("--seq-start", type=float, default=None, help="Start timestamp (sec) for --sequence-sheet")
+    parser.add_argument("--seq-end", type=float, default=None, help="End timestamp (sec) for --sequence-sheet")
+    parser.add_argument("--seq-step", type=float, default=0.1, help="Frame interval in seconds for --sequence-sheet (default: 0.1)")
     parser.add_argument("--analysis", type=Path, default=None, help="Optional scene-analysis.json to resolve video_id -> source_path")
     parser.add_argument("--style", choices=sorted(STYLE_PRESETS.keys()), default=None, help="Account style preset")
     parser.add_argument("--pace", choices=("normal", "fast", "both"), default="normal", help="Pace mode when --style is not set")
@@ -1239,6 +1385,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-edge-guard", action="store_true", help="Disable automatic leading/trailing flash-frame scene-cut trimming")
     parser.add_argument("--overwrite", action="store_true", help="Overwrite existing output files")
     args = parser.parse_args(argv)
+
+    if args.sequence_sheet is not None:
+        if args.seq_start is None or args.seq_end is None:
+            parser.error("--sequence-sheet requires --seq-start and --seq-end.")
+        info = extract_sequence_contact_sheet(
+            args.sequence_sheet,
+            start_sec=args.seq_start,
+            end_sec=args.seq_end,
+            output_path=args.output,
+            step_sec=args.seq_step,
+        )
+        print(json.dumps(info, indent=2))
+        return 0
+
+    if args.plan is None:
+        parser.error("plan is required unless --sequence-sheet is specified.")
 
     if args.style:
         res = render_plan(
