@@ -23,7 +23,7 @@ You are a TikTok social media publishing agent, separate from the main `video-wo
      - `Taglish (Recommended, default)`
      - `English`
      - `Filipino`
-3. Confirm each rendered MP4 path exists and is non-empty.
+3. Confirm each rendered MP4 path exists and is non-empty. **Original `> 45s` upload rule:** When a folder also contains shortened companion cuts (`*_Short.mp4`) generated for `> 45s` videos, **ALWAYS upload the original `> 45s` video to TikTok drafts and skip the `*_Short.mp4` companion version** unless the user explicitly asks to upload the shortened cut.
 4. Collect the final video context (`final-video-analysis.json`, `selected-plan.json`, and `scene-analysis.json`) so each caption and hashtag set accurately reflects what is shown in the final cut.
 
 ## 2. Create TikTok caption and hashtags from final video content

@@ -322,6 +322,7 @@ python render_video.py "temp/plan_account1_v1.json" \
 - Never use `pow(negative, odd)` in FFmpeg `zoompan` expressions; multiply explicitly (`u*u*u*u*u`).
 - Always normalize final concat output to exact `30/1` CFR (`fps=30,format=yuv420p`).
 - Only invoke `video-subtitle-agent` after rendering if the user explicitly requested captions.
+- **Automatic shortened companion cut for `> 45s` videos:** Whenever any rendered video exceeds **`45.0s`** (common when footage has lots of distinct usable clips), **keep the original `> 45s` video untouched** AND automatically build & render a **shortened companion version** (`<original_stem>_Short.mp4`, strictly **`<= 45s`**, target **`~30–40s`**) derived from that `> 45s` video — keeping the exact same style preset, same unique opening hook, continuous rapid multi-item sequences intact, key demonstrations, and clean closing hero while trimming redundant secondary angles and tightening pacing. Save/upload `*_Short.mp4` alongside the originals in `9 Styles/`. **When uploading TikTok drafts, ALWAYS upload the original `> 45s` video — NEVER upload the `*_Short.mp4` companion cut** unless the user explicitly instructs otherwise.
 
 Stop and report any FFmpeg or `render_video.py` failure; do not concatenate incomplete clips.
 Inspect the rendered MP4 metadata (`1080x1920`, `30/1` CFR, duration, audio stream) and scene
