@@ -330,9 +330,7 @@ the separate **`graphic-designer`** agent (`.agents/agents/graphic-designer.md`,
    `gemini-3.1-flash-lite-image` at `1K` + `--skip-existing` or `--batch` ~50%-off mode — never
    silently switch to paid API) to produce **3 distinct `9:16` thumbnails per account (9 total)**
    with:
-   - **Dead-centered (`x = 50%, y = 50%`), tight product-focused framing (~65–80% width) & strict
-     1:1 product scale** anchored directly to the pre-cropped raw video frames (no distant wide
-     shots or off-center drift).
+   - **Full-product dead-centered (`x = 50%, y = 50%`) framing (~60–80% width, ~10–15% breathing margin) & strict 1:1 product scale** anchored directly to the pre-cropped raw video frames — **NO distant wide shots, NO off-center drift, and NEVER extreme zoomed-in macro / cropped-off partial shots** (the entire recognizable product must sit cleanly inside TikTok's `3:4` safe zone).
    - **Real desk setup retained across all accounts**, adapting female accounts (e.g., **Mary Jane**)
      with **naturally feminine slender hands** and **clean, soft neutral-white background lighting**
      (vs warm-amber lighting & natural masculine hands for **Armando** / **Jayson**).

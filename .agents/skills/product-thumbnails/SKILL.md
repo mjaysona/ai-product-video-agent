@@ -12,19 +12,21 @@ You are the dedicated `graphic-designer` agent. Whenever a multi-account product
 ## 1. Gather Account Personas & Multi-Angle Reference Frames
 
 1. Run `python tiktok_upload.py --list-accounts` (or check configured `TIKTOK_DISPLAY_NAME_<n>` in `.env`) to identify each account's `display_name` (e.g., Account 1: **Armando**, Account 2: **Jayson**, Account 3: **Mary Jane**).
-2. Extract clean, sharp, full-resolution raw frames from the source product video(s) covering **distinct product angles and demonstrations** (e.g., front hero, 45° detail close-up, handheld hold, lifestyle wear/use, desk mat/shelf showcase). Save extracted frames under `temp/thumb_src_<product>/`.
-3. **Mandatory Tight Zoomed & Dead-Centered Pre-Crop BEFORE Generation (Solves Wide-Shot & Off-Center Drift):**
-   - Never pass uncropped or off-center raw frames directly into `generate_image` while instructing "exact same position" — the model will faithfully keep the product small or shifted off to one side.
-   - Before making ANY image-generation call, **locally pre-crop every reference frame tightly around the product's own visual bounding box** (ignoring extended hands/arms or empty desk space) into a `9:16` vertical hero crop where:
+2. Extract clean, sharp, full-resolution raw frames from the source product video(s) covering **distinct full-product angles and demonstrations** (e.g., front hero, 3/4 angled profile, handheld hold, lifestyle wear/use, desk mat/shelf showcase). **NEVER select extreme macro or ultra-zoomed partial shots** where the product's edges are cropped off (e.g., showing only a zipper, snap button, corner, rim, or ~1/3 of the product). Save extracted frames under `temp/thumb_src_<product>/`.
+3. **Mandatory Full-Product, Dead-Centered Pre-Crop BEFORE Generation (Solves Wide-Shot, Extreme-Macro & Off-Center Drift):**
+   - Never pass uncropped, distant wide shots, extreme cropped-in macros, or off-center raw frames directly into `generate_image` while instructing "exact same position" — the model will faithfully keep the product too small, cut off, or shifted off to one side.
+   - Before making ANY image-generation call, **locally pre-crop every reference frame cleanly around the ENTIRE product's visual bounding box** (ignoring extended hands/arms or empty desk space) into a `9:16` vertical hero crop where:
+     - **100% of the recognizable product silhouette is cleanly visible inside the frame** (never cropped off at the left/right/top/bottom edges — **ZERO extreme macro / partial-product thumbnails**).
      - The product's visual center sits **DEAD-CENTER at `(x = 50%, y = 50%)`** inside both the `9:16` canvas and **TikTok's `3:4` profile-grid center safe zone** (so nothing looks lopsided or clipped on the TikTok profile page).
-     - The product fills **~65–80% of the frame width** with ~10–15% clean breathing margin and visible background setup for bokeh.
-   - Generate a **crosshair + `3:4` TikTok grid QA contact sheet** (`python generate_thumbnails.py --qa-sheet temp/thumb_src_<product>/`) and **inspect it visually (`view_file`) FIRST** to confirm every product sits dead-on the cyan `(50%, 50%)` crosshair and cleanly inside the yellow `3:4` safe box before spending a single generation call.
+     - The full product fills **~60–80% of the frame width** with **~10–15% clean breathing margin on all sides** and visible background setup for bokeh.
+   - Generate a **crosshair + `3:4` TikTok grid QA contact sheet** (`python generate_thumbnails.py --qa-sheet temp/thumb_src_<product>/`) and **inspect it visually (`view_file`) FIRST** to confirm every single full product sits dead-on the cyan `(50%, 50%)` crosshair and cleanly inside the yellow `3:4` safe box with breathing room on all sides before spending a single generation call.
 4. Inspect `thumbnail_references/` as needed for desk composition consistency.
 
 ## 2. Design Rules (Apply Strictly to Every Thumbnail)
 
-1. **Dead-Centered Hero Framing (`x=50%, y=50%`) & Strict 1:1 Scale/Proportions:**
-   - Anchor EVERY thumbnail directly to its **tightly zoomed, dead-centered** pre-cropped raw product frame(s) so the product sits dead-center (`x = 50%, y = 50%`) inside both `9:16` and TikTok's `3:4` profile-grid crop, filling **~65–80% of the frame width**.
+1. **Full-Product Dead-Centered Hero Framing (`x=50%, y=50%`) & Strict 1:1 Scale/Proportions:**
+   - Anchor EVERY thumbnail directly to its **full-product, dead-centered** pre-cropped raw frame(s) so the **entire recognizable product** sits dead-center (`x = 50%, y = 50%`) inside both `9:16` and TikTok's `3:4` profile-grid crop, filling **~60–80% of the frame width** with ~10–15% clean breathing margin around all edges.
+   - **NEVER generate extreme zoomed-in macro or cropped-off partial product thumbnails** (no shots where only a zipper, corner, rim, or partial side of the product is shown).
    - Never instruct the model to preserve an off-center raw position; explicitly require dead-center placement while maintaining the **EXACT 1:1 real-world geometry, height-to-width ratio, finish, color, logo placement, and scale relative to the hand and desk**.
    - **NEVER** widen, shorten, bloat, or shrink the product, and **NEVER** invent extra buttons, logos, text overlays, watermarks, or mismatched accessories.
 2. **Real Desk Consistency & Account-Persona Styling (by TikTok `display_name`):**
