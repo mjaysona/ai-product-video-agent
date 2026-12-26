@@ -47,9 +47,15 @@ export function createTimelineEditor(deps) {
   };
 
   let videoEl = null;
+  let canvasEl = null;
+  let trBadgeEl = null;
   let rafId = null;
   let rootContainer = null;
-  let transitionAnimating = false;
+  let transitionToken = 0;
+  let trBadgeTimer = null;
+  let seekFallbackTimer = null;
+  let seekingClip = false;
+  let pendingTransition = null;
   let pinchStartDist = null;
   let pinchStartZoom = 58;
 
@@ -107,37 +113,224 @@ export function createTimelineEditor(deps) {
     syncVideoToTimelineTime(0, false);
   }
 
-  function triggerVisualTransition(trKey) {
-    if (!videoEl || !trKey || trKey === 'cut' || transitionAnimating) return;
-    transitionAnimating = true;
-    videoEl.style.transition = 'transform 220ms ease, opacity 220ms ease, clip-path 220ms ease';
-    if (trKey === 'fade') {
-      videoEl.style.opacity = '0.25';
-    } else if (trKey === 'slide_left') {
-      videoEl.style.transform = 'translateX(-18%)';
-      videoEl.style.opacity = '0.6';
-    } else if (trKey === 'slide_up') {
-      videoEl.style.transform = 'translateY(-14%)';
-      videoEl.style.opacity = '0.6';
-    } else if (trKey === 'wipe') {
-      videoEl.style.clipPath = 'inset(0 35% 0 0)';
-    } else if (trKey === 'zoom_dip') {
-      videoEl.style.transform = 'scale(1.12)';
-      videoEl.style.opacity = '0.5';
+  function clearSeekFallback() {
+    if (seekFallbackTimer) {
+      clearTimeout(seekFallbackTimer);
+      seekFallbackTimer = null;
     }
-    setTimeout(() => {
-      if (videoEl) {
-        videoEl.style.opacity = '1';
-        videoEl.style.transform = 'none';
-        videoEl.style.clipPath = 'none';
-      }
-      setTimeout(() => {
-        transitionAnimating = false;
-      }, 200);
-    }, 150);
   }
 
-  function seekToClip(idx, autoPlay = false) {
+  function captureOutgoingFrameToCanvas() {
+    if (!videoEl || !canvasEl || !videoEl.videoWidth || !videoEl.videoHeight) return false;
+    try {
+      canvasEl.width = videoEl.videoWidth;
+      canvasEl.height = videoEl.videoHeight;
+      const ctx = canvasEl.getContext('2d');
+      if (!ctx) return false;
+      ctx.drawImage(videoEl, 0, 0, canvasEl.width, canvasEl.height);
+      canvasEl.style.transition = 'none';
+      canvasEl.style.opacity = '1';
+      canvasEl.style.transform = 'none';
+      canvasEl.style.clipPath = 'none';
+      canvasEl.style.webkitClipPath = 'none';
+      canvasEl.classList.remove('hidden');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function hideTransitionCanvas() {
+    transitionToken += 1;
+    if (!canvasEl) return;
+    canvasEl.classList.add('hidden');
+    canvasEl.style.transition = 'none';
+    canvasEl.style.opacity = '1';
+    canvasEl.style.transform = 'none';
+    canvasEl.style.clipPath = 'none';
+    canvasEl.style.webkitClipPath = 'none';
+  }
+
+  function resetVideoTransform() {
+    if (!videoEl) return;
+    videoEl.style.transition = 'none';
+    videoEl.style.opacity = '1';
+    videoEl.style.transform = 'none';
+    videoEl.style.clipPath = 'none';
+    videoEl.style.webkitClipPath = 'none';
+  }
+
+  function showTransitionIndicator(trKey) {
+    if (!trBadgeEl) return;
+    if (trBadgeTimer) {
+      clearTimeout(trBadgeTimer);
+      trBadgeTimer = null;
+    }
+    if (!trKey || trKey === 'cut') {
+      trBadgeEl.classList.add('hidden');
+      return;
+    }
+    const meta = getTransitionMeta(trKey);
+    trBadgeEl.textContent = `${meta.icon} ${meta.label}`;
+    trBadgeEl.classList.remove('hidden');
+    trBadgeTimer = setTimeout(() => {
+      if (trBadgeEl) trBadgeEl.classList.add('hidden');
+      trBadgeTimer = null;
+    }, 650);
+  }
+
+  function runDualLayerTransition(trKey) {
+    if (!videoEl || !canvasEl) return;
+    if (!trKey || trKey === 'cut') {
+      hideTransitionCanvas();
+      resetVideoTransform();
+      return;
+    }
+
+    const myToken = ++transitionToken;
+    showTransitionIndicator(trKey);
+    const durMs = trKey === 'zoom_dip' ? 340 : 380;
+    const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+    // Prepare incoming video & outgoing canvas initial states BEFORE animating
+    videoEl.style.transition = 'none';
+    canvasEl.style.transition = 'none';
+    canvasEl.style.opacity = '1';
+    canvasEl.style.transform = 'none';
+    canvasEl.style.clipPath = 'none';
+    canvasEl.style.webkitClipPath = 'none';
+
+    if (trKey === 'fade') {
+      videoEl.style.opacity = '1';
+      videoEl.style.transform = 'none';
+    } else if (trKey === 'slide_left') {
+      videoEl.style.transform = 'translateX(100%)';
+      videoEl.style.opacity = '1';
+    } else if (trKey === 'slide_up') {
+      videoEl.style.transform = 'translateY(100%)';
+      videoEl.style.opacity = '1';
+    } else if (trKey === 'wipe') {
+      videoEl.style.opacity = '1';
+      videoEl.style.transform = 'none';
+      canvasEl.style.clipPath = 'inset(0 0 0 0)';
+      canvasEl.style.webkitClipPath = 'inset(0 0 0 0)';
+    } else if (trKey === 'zoom_dip') {
+      videoEl.style.transform = 'scale(0.84)';
+      videoEl.style.opacity = '0.3';
+    }
+
+    // Force layout flush so the initial transform/clip-path registers before transitioning
+    void canvasEl.offsetWidth;
+
+    requestAnimationFrame(() => {
+      if (myToken !== transitionToken || !videoEl || !canvasEl) return;
+      canvasEl.style.transition = `transform ${durMs}ms ${ease}, opacity ${durMs}ms ${ease}, clip-path ${durMs}ms ${ease}, -webkit-clip-path ${durMs}ms ${ease}`;
+      videoEl.style.transition = `transform ${durMs}ms ${ease}, opacity ${durMs}ms ${ease}`;
+
+      if (trKey === 'fade') {
+        canvasEl.style.opacity = '0';
+      } else if (trKey === 'slide_left') {
+        canvasEl.style.transform = 'translateX(-100%)';
+        videoEl.style.transform = 'translateX(0)';
+      } else if (trKey === 'slide_up') {
+        canvasEl.style.transform = 'translateY(-100%)';
+        videoEl.style.transform = 'translateY(0)';
+      } else if (trKey === 'wipe') {
+        canvasEl.style.clipPath = 'inset(0 0 0 100%)';
+        canvasEl.style.webkitClipPath = 'inset(0 0 0 100%)';
+      } else if (trKey === 'zoom_dip') {
+        canvasEl.style.transform = 'scale(1.28)';
+        canvasEl.style.opacity = '0';
+        videoEl.style.transform = 'scale(1)';
+        videoEl.style.opacity = '1';
+      }
+
+      setTimeout(() => {
+        if (myToken !== transitionToken) return;
+        hideTransitionCanvas();
+        resetVideoTransform();
+      }, durMs + 35);
+    });
+  }
+
+  function finishPendingSeek() {
+    clearSeekFallback();
+    seekingClip = false;
+    if (pendingTransition) {
+      const tr = pendingTransition;
+      pendingTransition = null;
+      runDualLayerTransition(tr);
+    } else {
+      hideTransitionCanvas();
+    }
+    if (state.isPlaying && videoEl && videoEl.paused) {
+      videoEl.play().catch(() => {});
+    }
+  }
+
+  function performVideoSeek(targetSec, transitionKey = null) {
+    if (!videoEl) return;
+    clearSeekFallback();
+    const safeTarget = Math.max(0, targetSec);
+    const alreadyAtTarget =
+      videoEl.readyState >= 2 && Math.abs(videoEl.currentTime - safeTarget) < 0.015;
+
+    if (transitionKey) {
+      const captured = captureOutgoingFrameToCanvas();
+      pendingTransition = captured ? transitionKey : null;
+      if (!captured) hideTransitionCanvas();
+    } else {
+      pendingTransition = null;
+      hideTransitionCanvas();
+    }
+
+    if (alreadyAtTarget) {
+      finishPendingSeek();
+      return;
+    }
+
+    seekingClip = true;
+    seekFallbackTimer = setTimeout(() => {
+      if (seekingClip) {
+        finishPendingSeek();
+      }
+    }, 900);
+
+    try {
+      videoEl.currentTime = safeTarget;
+    } catch {
+      clearSeekFallback();
+      seekingClip = false;
+      pendingTransition = null;
+      hideTransitionCanvas();
+    }
+  }
+
+  function previewTransitionAtBoundary(clipIdx) {
+    // Play last ~0.85s of Clip A right through the chosen transition into Clip B
+    const { segments } = computeLayout();
+    const segA = segments[clipIdx];
+    const segB = segments[clipIdx + 1];
+    if (!segA || !segB || !videoEl) return;
+
+    stopPlayback();
+    state.selectedClipIdx = clipIdx;
+    const preRollStart = Math.max(segA.clip.start, segA.clip.end - 0.85 * (segA.clip.speed || 1.0));
+    state.currentTimelineTime =
+      segA.tlStart + Math.max(0, (preRollStart - segA.clip.start) / (segA.clip.speed || 1.0));
+    videoEl.playbackRate = segA.clip.speed || 1.0;
+    state.isPlaying = true;
+    performVideoSeek(preRollStart, null);
+    videoEl.play().catch(() => {
+      state.isPlaying = false;
+      updatePlayheadUI();
+    });
+    startLoop();
+    highlightSelectedClipInDom();
+    updatePlayheadUI();
+  }
+
+  function seekToClip(idx, autoPlay = false, transitionKey = null) {
     const { segments } = computeLayout();
     const seg = segments[idx];
     if (!seg) return;
@@ -145,11 +338,9 @@ export function createTimelineEditor(deps) {
     state.currentTimelineTime = seg.tlStart;
     if (videoEl) {
       videoEl.playbackRate = seg.clip.speed || 1.0;
-      try {
-        videoEl.currentTime = seg.clip.start;
-      } catch {}
+      if (autoPlay) state.isPlaying = true;
+      performVideoSeek(seg.clip.start, transitionKey);
       if (autoPlay) {
-        state.isPlaying = true;
         videoEl.play().catch(() => {
           state.isPlaying = false;
           updatePlayheadUI();
@@ -172,13 +363,12 @@ export function createTimelineEditor(deps) {
     const srcTime = Math.min(seg.clip.end - 0.02, seg.clip.start + offsetInSeg);
     if (videoEl) {
       videoEl.playbackRate = seg.clip.speed || 1.0;
-      try {
-        videoEl.currentTime = Math.max(0, srcTime);
-      } catch {}
+      if (autoPlay) state.isPlaying = true;
+      performVideoSeek(Math.max(0, srcTime), null);
       if (autoPlay) {
-        state.isPlaying = true;
         videoEl.play().catch(() => {
           state.isPlaying = false;
+          updatePlayheadUI();
         });
         startLoop();
       }
@@ -189,6 +379,9 @@ export function createTimelineEditor(deps) {
 
   function stopPlayback() {
     state.isPlaying = false;
+    clearSeekFallback();
+    seekingClip = false;
+    pendingTransition = null;
     if (rafId) {
       cancelAnimationFrame(rafId);
       rafId = null;
@@ -196,6 +389,8 @@ export function createTimelineEditor(deps) {
     if (videoEl) {
       videoEl.pause();
     }
+    hideTransitionCanvas();
+    resetVideoTransform();
     updatePlayheadUI();
   }
 
@@ -203,6 +398,11 @@ export function createTimelineEditor(deps) {
     if (rafId) cancelAnimationFrame(rafId);
     const tick = () => {
       if (!state.isPlaying || !videoEl) return;
+      if (seekingClip) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
       const { segments } = computeLayout();
       const seg = segments[state.selectedClipIdx];
       if (!seg) {
@@ -214,17 +414,15 @@ export function createTimelineEditor(deps) {
       const elapsedInSeg = Math.max(0, (ct - seg.clip.start) / (seg.clip.speed || 1.0));
       state.currentTimelineTime = Math.min(seg.tlEnd, seg.tlStart + elapsedInSeg);
 
-      if (ct >= seg.clip.end - 0.04) {
+      if (ct >= seg.clip.end - 0.05) {
         const nextIdx = seg.idx + 1;
         if (nextIdx < segments.length) {
-          triggerVisualTransition(seg.clip.transitionAfter);
+          const trKey = seg.clip.transitionAfter || 'cut';
           const nextSeg = segments[nextIdx];
           state.selectedClipIdx = nextIdx;
           state.currentTimelineTime = nextSeg.tlStart;
           videoEl.playbackRate = nextSeg.clip.speed || 1.0;
-          try {
-            videoEl.currentTime = nextSeg.clip.start;
-          } catch {}
+          performVideoSeek(nextSeg.clip.start, trKey);
           highlightSelectedClipInDom();
         } else {
           stopPlayback();
@@ -515,6 +713,13 @@ export function createTimelineEditor(deps) {
     const hdr = document.createElement('div');
     hdr.className = 'flex flex-wrap items-center justify-between gap-2';
     hdr.innerHTML = `<span class="text-xs font-semibold text-zinc-100">Transition between Clip #${idx + 1} &rarr; Clip #${idx + 2}</span>`;
+    const hdrActions = document.createElement('div');
+    hdrActions.className = 'flex items-center gap-1.5';
+    const previewBtn = document.createElement('button');
+    previewBtn.type = 'button';
+    previewBtn.className = 'text-[11px] px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-medium';
+    previewBtn.innerHTML = '&#9654; Preview';
+    previewBtn.onclick = () => previewTransitionAtBoundary(idx);
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'text-[11px] px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300';
@@ -524,7 +729,9 @@ export function createTimelineEditor(deps) {
       renderTimelineTrack();
       renderTransitionPicker();
     };
-    hdr.appendChild(closeBtn);
+    hdrActions.appendChild(previewBtn);
+    hdrActions.appendChild(closeBtn);
+    hdr.appendChild(hdrActions);
     picker.appendChild(hdr);
 
     const pills = document.createElement('div');
@@ -543,7 +750,7 @@ export function createTimelineEditor(deps) {
         renderTimelineTrack();
         renderTransitionPicker();
         renderHeaderStatus();
-        triggerVisualTransition(tr.key);
+        previewTransitionAtBoundary(idx);
       };
       pills.appendChild(btn);
     });
@@ -765,7 +972,9 @@ export function createTimelineEditor(deps) {
         <div class="rounded-2xl border border-zinc-800 bg-zinc-950 overflow-hidden max-w-sm mx-auto shadow-xl">
           <div id="ed-video-stage" class="relative bg-black flex items-center justify-center overflow-hidden cursor-pointer select-none" style="aspect-ratio: 9 / 16; max-height: 52dvh;">
             <video id="ed-video" playsinline preload="auto" class="w-full h-full object-contain"></video>
-            <div id="ed-paused-overlay" class="pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-150">
+            <canvas id="ed-tr-canvas" class="hidden pointer-events-none absolute inset-0 w-full h-full object-contain z-10"></canvas>
+            <span id="ed-tr-badge" class="hidden pointer-events-none absolute top-2 left-2 z-20 px-2 py-0.5 rounded-md bg-black/75 border border-amber-400/40 text-[10px] font-semibold text-amber-300 backdrop-blur-sm"></span>
+            <div id="ed-paused-overlay" class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center transition-opacity duration-150">
               <div class="w-12 h-12 rounded-full bg-black/55 border border-white/25 backdrop-blur-sm flex items-center justify-center text-white text-lg pl-0.5">&#9654;</div>
             </div>
           </div>
@@ -828,6 +1037,15 @@ export function createTimelineEditor(deps) {
     });
 
     videoEl = container.querySelector('#ed-video');
+    canvasEl = container.querySelector('#ed-tr-canvas');
+    trBadgeEl = container.querySelector('#ed-tr-badge');
+    videoEl.addEventListener('seeked', finishPendingSeek);
+    videoEl.addEventListener('error', () => {
+      clearSeekFallback();
+      seekingClip = false;
+      pendingTransition = null;
+      hideTransitionCanvas();
+    });
     const proxyUrl = `/api/videos/stream/${encodeURIComponent(editorConfig.proxyDriveFileId)}`;
     videoEl.src = proxyUrl;
     videoEl.muted = state.isMuted;
