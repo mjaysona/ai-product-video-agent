@@ -413,11 +413,7 @@ Once final rendering (and optional thumbnails / captions / review) is complete:
 2. **After** the user confirms they want to upload to TikTok, run `python tiktok_upload.py --list-accounts`
    and prompt via `ask_question` for target account(s) and caption language (`Taglish (Recommended, default)`,
    `English`, `Filipino`).
-3. Follow `tiktok-draft-upload`:
-   - Write **1 single short, relatable, curiosity-driven sentence per video (no fluff, no salesy/corny
-     wording, no emojis, no em-dashes)** + **max 5 all-lowercase hashtags**, always presented in
-     individual copyable ` ```text ... ``` ` blocks.
-   - Upload via `python tiktok_upload.py "<final_video>" --account <id>`.
-   - **Never delete `.env`**. If TikTok returns `spam_risk_too_many_pending_share`, report which
-     videos succeeded vs which are queued, and tell the user to open/clear pending inbox draft
-     notifications in the TikTok app before retrying the remaining uploads.
+3. Run **`social-media-agent`** (`tiktok-draft-upload`) and **`marketing-agent`** (`tiktok-marketing`) **in parallel** (via `invoke_subagent`, or as parallel `/swarm` workers when the user runs `/swarm`):
+   - **`marketing-agent`** writes **1 single short, relatable, curiosity-driven sentence per video** matched to each account's `display_name` voice (no fluff, no salesy/corny wording, no emojis, no em-dashes; creative varied feminine chat-message style for female accounts with zero `"hihi"` spam) + **max 5 all-lowercase hashtags**, updates the **pinned sidebar `captions_board.html`** copy-board artifact (with product tabs & 1-click Copy buttons so the user never scrolls chat), and uploads **`Captions.txt`** into `Product Videos/<Product Name> - Outputs/Captions.txt` on Google Drive. (`marketing-agent` can also be invoked standalone anytime the user asks for captions.)
+   - **`social-media-agent`** uploads the **original** videos (skipping `*_Short.mp4` companions for `> 45s` cuts) via `python tiktok_upload.py "<final_video>" --account <id>`.
+   - **Never delete `.env`**. If TikTok returns `spam_risk_too_many_pending_share`, report which videos succeeded vs which are queued, and tell the user to open/clear pending inbox draft notifications in the TikTok app before retrying the remaining uploads.
