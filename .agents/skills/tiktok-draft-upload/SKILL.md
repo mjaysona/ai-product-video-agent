@@ -24,7 +24,7 @@ You are the TikTok draft publishing agent (`social-media-agent`), separate from 
      - `Taglish (Recommended, default)`
      - `English`
      - `Filipino`
-3. Confirm each rendered MP4 path exists and is non-empty. **3-Duration Reserve Upload Rule:** When a product folder contains multiple duration tiers (`*_Short.mp4` `10–15s`, `*_Normal.mp4` `20–45s`, `*_Long.mp4` `50s+`), upload **1 duration per style (9 drafts per batch)**: default to **`Normal` (`20–45s`)** unless the user explicitly specifies `Short` or `Long`. *(Legacy compatibility: for older folders that only have an unsuffixed `> 45s` original + `*_Short.mp4` companion, keep uploading the original `> 45s` file and skip `*_Short.mp4` unless requested.)*
+3. Confirm each rendered MP4 path exists and is non-empty. **Flexible 3-Duration Reserve Upload Rule:** When a product folder contains multiple duration tiers (`*_Short.mp4`, `*_Normal.mp4`, `*_Long.mp4` — scaled flexibly to the usable footage length), upload **1 duration per style (9 drafts per batch)**: default to **`Normal`** unless the user explicitly specifies `Short` or `Long`. *(Legacy compatibility: for older folders that only have an unsuffixed `> 45s` original + `*_Short.mp4` companion, keep uploading the original `> 45s` file and skip `*_Short.mp4` unless requested.)*
 4. Ensure **`marketing-agent`** is invoked **in parallel** (via `invoke_subagent` or `/swarm` worker) to generate the matching persona captions + 5 lowercase hashtags and update `captions_board.html` + Drive `Captions.txt`.
 
 ## 2. Upload as a DRAFT via TikTok API

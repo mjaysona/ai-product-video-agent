@@ -476,18 +476,18 @@ function getPostDurations(post) {
   const hasExplicitTiers = Boolean(post.normalDriveFileId || post.longDriveFileId);
   if (hasExplicitTiers) {
     if (post.shortDriveFileId) {
-      cuts.push({ key: 'short', label: 'Short (10–15s)', fileId: post.shortDriveFileId });
+      cuts.push({ key: 'short', label: 'Short', fileId: post.shortDriveFileId });
     }
     if (post.normalDriveFileId) {
-      cuts.push({ key: 'normal', label: 'Normal (20–45s)', fileId: post.normalDriveFileId });
+      cuts.push({ key: 'normal', label: 'Normal', fileId: post.normalDriveFileId });
     }
     if (post.longDriveFileId) {
-      cuts.push({ key: 'long', label: 'Long (50s+)', fileId: post.longDriveFileId });
+      cuts.push({ key: 'long', label: 'Long', fileId: post.longDriveFileId });
     }
   } else if (post.driveFileId && post.shortDriveFileId) {
     // Legacy >45s cut + <=45s companion
-    cuts.push({ key: 'normal', label: 'Normal (20–45s)', fileId: post.shortDriveFileId });
-    cuts.push({ key: 'long', label: 'Long (50s+)', fileId: post.driveFileId });
+    cuts.push({ key: 'normal', label: 'Normal', fileId: post.shortDriveFileId });
+    cuts.push({ key: 'long', label: 'Long', fileId: post.driveFileId });
   } else if (post.driveFileId) {
     cuts.push({ key: 'normal', label: 'Normal', fileId: post.driveFileId });
   }
