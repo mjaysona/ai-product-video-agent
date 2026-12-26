@@ -1,0 +1,113 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection products (ID: <ownerId>_<slug>) -> fields:
+//   ownerId: string (required, immutable, 1..128)
+//   slug: string (required, immutable, 1..100, ^[a-z0-9_-]+$)
+//   name: string (required, 1..120)
+//   language: string (required, 1..32)
+//   videoFolderId: string (optional, <= 128)
+//   thumbFolderId: string (optional, <= 128)
+//   used: bool (required)
+//   posts: list (required, <= 30)
+//   thumbnails: list (required, <= 30)
+//   updatedAt: string (required, 1..64)
+//
+// Access Matrix:
+// Collection products ->
+//   get, list: owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid)
+//   create: owner only (isAuthenticated() && request.resource.data.ownerId == request.auth.uid && productId == request.auth.uid + '_' + request.resource.data.slug && isValidProductBoard(request.resource.data))
+//   update: owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid && areImmutableFieldsUnchanged(['ownerId', 'slug']) && isValidProductBoard(request.resource.data))
+//   delete: owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidProductBoard(data) {
+      return hasRequiredFields([
+          'ownerId',
+          'slug',
+          'name',
+          'language',
+          'used',
+          'posts',
+          'thumbnails',
+          'updatedAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId',
+          'slug',
+          'name',
+          'language',
+          'videoFolderId',
+          'thumbFolderId',
+          'used',
+          'posts',
+          'thumbnails',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() > 0
+        && data.ownerId.size() <= 128
+        && data.slug is string
+        && data.slug.size() > 0
+        && data.slug.size() <= 100
+        && data.slug.matches('^[a-z0-9_-]+$')
+        && data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 120
+        && data.language is string
+        && data.language.size() > 0
+        && data.language.size() <= 32
+        && data.get('videoFolderId', '') is string
+        && data.get('videoFolderId', '').size() <= 128
+        && data.get('thumbFolderId', '') is string
+        && data.get('thumbFolderId', '').size() <= 128
+        && data.used is bool
+        && data.posts is list
+        && data.posts.size() <= 30
+        && data.thumbnails is list
+        && data.thumbnails.size() <= 30
+        && data.updatedAt is string
+        && data.updatedAt.size() > 0
+        && data.updatedAt.size() <= 64;
+    }
+
+    match /products/{productId} {
+      allow get, list: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && productId == request.auth.uid + '_' + request.resource.data.slug
+        && isValidProductBoard(request.resource.data);
+
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'slug'])
+        && isValidProductBoard(request.resource.data);
+
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

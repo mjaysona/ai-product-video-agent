@@ -322,7 +322,12 @@ python render_video.py "temp/plan_account1_v1.json" \
 - Never use `pow(negative, odd)` in FFmpeg `zoompan` expressions; multiply explicitly (`u*u*u*u*u`).
 - Always normalize final concat output to exact `30/1` CFR (`fps=30,format=yuv420p`).
 - Only invoke `video-subtitle-agent` after rendering if the user explicitly requested captions.
-- **Automatic shortened companion cut for `> 45s` videos:** Whenever any rendered video exceeds **`45.0s`** (common when footage has lots of distinct usable clips), **keep the original `> 45s` video untouched** AND automatically build & render a **shortened companion version** (`<original_stem>_Short.mp4`, strictly **`<= 45s`**, target **`~30–40s`**) derived from that `> 45s` video — keeping the exact same style preset, same unique opening hook, continuous rapid multi-item sequences intact, key demonstrations, and clean closing hero while trimming redundant secondary angles and tightening pacing. Save/upload `*_Short.mp4` alongside the originals in `9 Styles/`. **When uploading TikTok drafts, ALWAYS upload the original `> 45s` video — NEVER upload the `*_Short.mp4` companion cut** unless the user explicitly instructs otherwise.
+- **3-Duration Reserve Video Library (18–27 videos per product, \$0 extra Gemini API cost):** For every one of the **9 account styles** (3 per account), build and render multi-duration reserve cuts from the same cached `scene-analysis.json`:
+  - **`Short` (`10–15s`, suffix `_Short.mp4`):** ALWAYS generated for all 9 styles — punchy highlight cut built for high watch-through completion and replay loops.
+  - **`Normal` (`20–45s`, suffix `_Normal.mp4`):** ALWAYS generated for all 9 styles — balanced full-demo showcase (default primary cut for TikTok draft uploads).
+  - **`Long` (`50s+`, suffix `_Long.mp4`):** Automatically generated ONLY when the analyzed footage naturally contains **`>= 50s` of distinct, non-repetitive usable scenes** (NEVER pad dead frames or repeat same-angle clips just to force 50s).
+  - **Anti-Duplicate Hook Diversity (Mandatory):** Within each account style, `Short`, `Normal`, and `Long` **MUST each open with a DIFFERENT hook clip** (never reuse the exact same opening 2 seconds across duration tiers of the same style) and vary secondary clip order so TikTok never throttles reserve uploads as duplicate content. Keep continuous rapid same-angle multi-item action blocks intact inside every duration tier where they appear.
+  - Save/upload all duration tiers inside `9 Styles/` (e.g., `01_Armando_Slow_V1_<Theme>_Short.mp4`, `..._Normal.mp4`, `..._Long.mp4`). When uploading TikTok drafts, upload **1 duration per style** (9 drafts per batch — **`Normal` (`20–45s`) by default**, or `Short` / `Long` if explicitly requested; for legacy `> 45s` folders containing only an unsuffixed original + `*_Short.mp4`, continue uploading the original).
 
 Stop and report any FFmpeg or `render_video.py` failure; do not concatenate incomplete clips.
 Inspect the rendered MP4 metadata (`1080x1920`, `30/1` CFR, duration, audio stream) and scene
@@ -367,8 +372,9 @@ Editor), ALWAYS create an app-owned product output folder **directly inside the 
 ```text
 Product Videos/                          # writable root folder (--root-folder-id)
 └── <Product Name> - Outputs/            # app-owned product output folder (always writable!)
-    ├── 9 Styles/                        # 9 rendered videos (+ any *_Short.mp4 companions)
-    └── Thumbnails/                      # sibling folder (NOT inside 9 Styles/)
+    ├── 9 Styles/                        # 18–27 rendered videos (Short 10–15s, Normal 20–45s, Long 50s+)
+    ├── Thumbnails/                      # sibling folder (NOT inside 9 Styles/)
+    └── Captions.txt                     # mobile-ready captions uploaded by marketing-agent
 ```
 
 Use [`upload_to_drive.py`](../../../upload_to_drive.py) to enforce this layout and update existing
@@ -383,7 +389,7 @@ python upload_to_drive.py \
 ```
 
 - **Google Colab GPU Acceleration (`colab_pipeline.ipynb` + `--stage-colab` + `--hwaccel auto`):**
-  When the user chooses **Google Colab GPU** at the start of the run (recommended for full 9-video +
+  When the user chooses **Google Colab GPU** at the start of the run (recommended for full 18–27 video +
   9-thumbnail batches: ~2–3× faster via NVIDIA `h264_nvenc`, ~30s $0 optical GPU bokeh thumbnails
   via `colab_gpu_thumbnails.py`, and direct native write access to pre-existing Drive subfolders
   without `drive.file` prompts):
@@ -411,9 +417,10 @@ Once final rendering (and optional thumbnails / captions / review) is complete:
 1. Present the finished video path(s) (and Google Drive preview links if uploaded) and prompt the
    user via `ask_question` to **review the rendered videos** before deciding on TikTok upload.
 2. **After** the user confirms they want to upload to TikTok, run `python tiktok_upload.py --list-accounts`
-   and prompt via `ask_question` for target account(s) and caption language (`Taglish (Recommended, default)`,
+   and prompt via `ask_question` for target account(s), duration tier (`Normal 20–45s (Recommended, default)`,
+   `Short 10–15s`, `Long 50s+`), and caption language (`Taglish (Recommended, default)`,
    `English`, `Filipino`).
 3. Run **`social-media-agent`** (`tiktok-draft-upload`) and **`marketing-agent`** (`tiktok-marketing`) **in parallel** (via `invoke_subagent`, or as parallel `/swarm` workers when the user runs `/swarm`):
-   - **`marketing-agent`** writes **1 single short, relatable, curiosity-driven sentence per video** matched to each account's `display_name` voice (no fluff, no salesy/corny wording, no emojis, no em-dashes; creative varied feminine chat-message style for female accounts with zero `"hihi"` spam) + **max 5 all-lowercase hashtags**, updates the **pinned sidebar `captions_board.html`** copy-board artifact (with product tabs & 1-click Copy buttons so the user never scrolls chat), and uploads **`Captions.txt`** into `Product Videos/<Product Name> - Outputs/Captions.txt` on Google Drive. (`marketing-agent` can also be invoked standalone anytime the user asks for captions.)
-   - **`social-media-agent`** uploads the **original** videos (skipping `*_Short.mp4` companions for `> 45s` cuts) via `python tiktok_upload.py "<final_video>" --account <id>`.
+   - **`marketing-agent`** writes **1 single short, relatable, curiosity-driven sentence per video** matched to each account's `display_name` voice (no fluff, no salesy/corny wording, no emojis, no em-dashes; creative varied feminine chat-message style for female accounts with zero `"hihi"` spam) + **max 5 all-lowercase hashtags**, updates the pinned sidebar **`captions_board.html`** and **Creator Studio Board** (`dashboard/sync_board_catalog.py`), and uploads **`Captions.txt`** into `Product Videos/<Product Name> - Outputs/Captions.txt` on Google Drive. (`marketing-agent` can also be invoked standalone anytime the user asks for captions.)
+   - **`social-media-agent`** uploads **1 duration per style (9 drafts per batch — `Normal` `20–45s` by default, or user-selected `Short`/`Long`)** via `python tiktok_upload.py "<final_video>" --account <id>`.
    - **Never delete `.env`**. If TikTok returns `spam_risk_too_many_pending_share`, report which videos succeeded vs which are queued, and tell the user to open/clear pending inbox draft notifications in the TikTok app before retrying the remaining uploads.

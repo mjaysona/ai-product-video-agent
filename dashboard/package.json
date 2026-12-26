@@ -1,0 +1,18 @@
+{
+  "name": "creator-studio-board",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "lint:rules": "npx eslint firestore.rules"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase-admin": "^13.4.0"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "0.0.2",
+    "eslint": "^9.0.0"
+  }
+}

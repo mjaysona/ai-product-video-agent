@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Creator Studio Board</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 min-h-screen antialiased">
+  <!-- Top Bar -->
+  <header class="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-zinc-950 font-bold text-sm shrink-0">
+          CS
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-base font-semibold tracking-tight truncate">Creator Studio Board</h1>
+          <p class="text-[11px] text-zinc-400 hidden sm:block">Product captions, videos &amp; thumbnails</p>
+        </div>
+      </div>
+
+      <div id="auth-controls" class="flex items-center gap-2 shrink-0">
+        <button id="sign-in-btn" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 transition flex items-center gap-2">
+          <span>Sign in with Google</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Banner for Auth / Sync Status -->
+  <div id="status-banner" class="hidden border-b border-amber-500/30 bg-amber-500/10 text-amber-200 text-xs">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2">
+      <span id="status-banner-text"></span>
+      <a id="open-browser-link" href="#" target="_blank" rel="noopener noreferrer" class="hidden underline font-semibold text-amber-100">Open in Browser to Sign In</a>
+    </div>
+  </div>
+
+  <!-- Main Shell -->
+  <div class="max-w-5xl mx-auto px-4 sm:px-6 py-5 space-y-4">
+    <!-- Searchable Product Dropdown Bar -->
+    <section class="relative" id="product-dropdown-root">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+        <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Product</span>
+        <label class="flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer select-none">
+          <input id="hide-used-toggle" type="checkbox" class="accent-amber-400 w-3.5 h-3.5 rounded cursor-pointer" />
+          <span>Hide used</span>
+        </label>
+      </div>
+
+      <button
+        id="product-dropdown-trigger"
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded="false"
+        class="w-full rounded-2xl border border-zinc-800 bg-zinc-900/90 hover:border-zinc-700 px-4 py-3 flex items-center justify-between gap-3 text-left transition"
+      >
+        <div class="min-w-0 flex items-center gap-2.5">
+          <span id="dropdown-selected-name" class="text-sm sm:text-base font-semibold text-zinc-100 truncate">Loading products...</span>
+          <span id="dropdown-selected-used-badge" class="hidden px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">Used ✓</span>
+        </div>
+        <span id="dropdown-chevron" class="text-zinc-400 text-xs transition-transform duration-150 shrink-0">&#9662;</span>
+      </button>
+
+      <!-- Dropdown Panel with Search Input -->
+      <div
+        id="product-dropdown-panel"
+        class="hidden absolute left-0 right-0 mt-2 z-40 rounded-2xl border border-zinc-700/90 bg-zinc-950 shadow-2xl overflow-hidden"
+      >
+        <div class="p-2.5 border-b border-zinc-800 bg-zinc-900/60">
+          <input
+            id="product-search-input"
+            type="text"
+            placeholder="Search products..."
+            autocomplete="off"
+            class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs sm:text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-400"
+          />
+        </div>
+        <div id="product-dropdown-list" role="listbox" class="max-h-72 overflow-y-auto divide-y divide-zinc-800/70"></div>
+      </div>
+    </section>
+
+    <!-- Workspace -->
+    <main class="space-y-4 min-w-0">
+      <!-- Product Header Card -->
+      <div id="product-header" class="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 sm:p-5 space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="space-y-1 min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 id="active-product-title" class="text-lg sm:text-xl font-bold tracking-tight">Loading...</h2>
+              <span id="active-product-used-badge" class="hidden px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Used ✓</span>
+            </div>
+            <p id="active-product-meta" class="text-xs text-zinc-400"></p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="toggle-product-used-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 transition">
+              Mark Product Used
+            </button>
+            <button id="copy-product-upload-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 transition">
+              Copy Upload Prompt
+            </button>
+          </div>
+        </div>
+
+        <!-- Sub-tabs: Captions & Videos | Thumbnails -->
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-800">
+          <div class="inline-flex p-1 rounded-xl bg-zinc-950 border border-zinc-800" role="tablist">
+            <button id="subtab-captions" type="button" class="px-4 py-1.5 rounded-lg text-xs font-semibold transition">
+              Captions &amp; Videos
+            </button>
+            <button id="subtab-thumbnails" type="button" class="px-4 py-1.5 rounded-lg text-xs font-semibold transition">
+              Thumbnails
+            </button>
+          </div>
+
+          <div id="account-filters" class="flex flex-wrap items-center gap-1.5"></div>
+        </div>
+      </div>
+
+      <!-- Content Area -->
+      <div id="content-area" class="space-y-5"></div>
+    </main>
+  </div>
+
+  <!-- Video Player Modal (Native HTML5 player, controls strictly BELOW video frame) -->
+  <div id="video-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/85 backdrop-blur-sm p-2 sm:p-5">
+    <div class="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-950 overflow-hidden shadow-2xl flex flex-col max-h-[94dvh]">
+      <!-- Compact Header -->
+      <div class="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <h3 id="video-modal-title" class="text-xs font-semibold truncate text-zinc-100"></h3>
+          <p id="video-modal-sub" class="text-[11px] text-zinc-400 truncate"></p>
+        </div>
+        <button id="close-video-modal" type="button" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium shrink-0">✕</button>
+      </div>
+
+      <!-- 3-Tier Duration Switcher (Short 10-15s | Normal 20-45s | Long 50s+) -->
+      <div id="video-modal-duration-bar" class="hidden px-3.5 py-1.5 border-b border-zinc-800 bg-zinc-900/60 flex items-center justify-between gap-2 text-[11px] shrink-0">
+        <div id="video-modal-duration-pills" class="flex items-center gap-1.5 flex-wrap"></div>
+        <button id="video-modal-upload-prompt-btn" type="button" class="px-2 py-1 rounded-md border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-zinc-300 font-medium shrink-0">Copy Upload Prompt</button>
+      </div>
+
+      <!-- Unobstructed Video Stage -->
+      <div id="video-stage" class="relative flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden cursor-pointer select-none">
+        <video id="video-player" playsinline preload="metadata" class="w-full h-full max-h-[62dvh] object-contain"></video>
+        <!-- Subtle Play badge shown ONLY while paused -->
+        <div id="video-paused-overlay" class="pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-150">
+          <div class="w-12 h-12 rounded-full bg-black/55 border border-white/20 backdrop-blur-sm flex items-center justify-center text-white text-lg pl-0.5">
+            &#9654;
+          </div>
+        </div>
+        <!-- Loading indicator -->
+        <div id="video-loading-badge" class="hidden pointer-events-none absolute inset-0 flex items-center justify-center bg-black/40">
+          <span class="px-3 py-1 rounded-full bg-zinc-900/90 border border-zinc-700 text-[11px] text-zinc-200">Loading video...</span>
+        </div>
+      </div>
+
+      <!-- Slim Dedicated Control Bar BELOW Video (0% overlap) -->
+      <div class="px-3.5 py-2 border-t border-zinc-800/90 bg-zinc-900/80 space-y-1.5 shrink-0">
+        <div class="flex items-center gap-2">
+          <button id="vp-play-btn" type="button" aria-label="Play or Pause" class="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs flex items-center justify-center shrink-0">
+            &#9654;
+          </button>
+          <input id="vp-seek" type="range" min="0" max="100" value="0" step="0.1" class="flex-1 h-1.5 accent-amber-400 cursor-pointer min-w-0" />
+          <span id="vp-time" class="text-[11px] font-mono tabular-nums text-zinc-300 shrink-0">0:00 / 0:00</span>
+        </div>
+        <div class="flex items-center justify-between gap-2 text-[11px]">
+          <div class="flex items-center gap-1.5">
+            <button id="vp-mute-btn" type="button" class="px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium">Sound On</button>
+            <button id="vp-speed-btn" type="button" class="px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-mono">1x</button>
+            <button id="vp-fs-btn" type="button" class="px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium">Full</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <a id="video-drive-open" href="#" target="_blank" rel="noopener noreferrer" class="text-zinc-400 hover:text-amber-300 underline">Drive &nearr;</a>
+            <button id="video-modal-copy-btn" type="button" class="px-2.5 py-1 rounded-md bg-amber-400 text-zinc-950 font-semibold hover:bg-amber-300 transition">Copy Caption</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full Thumbnail Popup Modal -->
+  <div id="thumb-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/85 backdrop-blur-sm p-2 sm:p-5">
+    <div class="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-950 overflow-hidden shadow-2xl flex flex-col max-h-[94dvh]">
+      <div class="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <h3 id="thumb-modal-title" class="text-xs font-semibold truncate text-zinc-100"></h3>
+          <p id="thumb-modal-sub" class="text-[11px] text-zinc-400 truncate"></p>
+        </div>
+        <button id="close-thumb-modal" type="button" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium shrink-0">✕</button>
+      </div>
+      <div class="flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden p-2">
+        <img id="thumb-modal-img" src="" alt="Full thumbnail preview" class="max-h-[72dvh] w-auto max-w-full rounded-lg object-contain" />
+      </div>
+      <div class="px-3.5 py-2.5 border-t border-zinc-800 flex items-center justify-between gap-2 text-xs shrink-0">
+        <button id="thumb-modal-used-btn" type="button" class="px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 font-medium">Mark Used</button>
+        <a id="thumb-modal-download" href="#" download class="px-4 py-1.5 rounded-lg bg-amber-400 text-zinc-950 font-semibold hover:bg-amber-300 transition">Download JPG</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl bg-zinc-100 text-zinc-950 text-xs font-semibold shadow-xl opacity-0 pointer-events-none transition-opacity duration-150"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

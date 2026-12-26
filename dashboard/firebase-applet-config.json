@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyAfN3YfvNf1QZklkHGsTrikSE3WeWqOEfY",
+  "appId": "1:1048086056244:web:86e5a1fe90e112c9f5a961",
+  "authDomain": "primal-girder-w3zd3.firebaseapp.com",
+  "messagingSenderId": "1048086056244",
+  "projectId": "primal-girder-w3zd3",
+  "projectNumber": "1048086056244",
+  "storageBucket": "primal-girder-w3zd3.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "product-board-db"
+}

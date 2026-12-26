@@ -18,7 +18,7 @@ To ensure the user **never has to scroll up in a long chat** to find captions ag
 
 1. Run `python tiktok_upload.py --list-accounts` (or check configured `TIKTOK_DISPLAY_NAME_<n>` in `.env` — never print tokens or delete `.env`) to confirm every target account's `display_name` (e.g., Account 1: **Armando**, Account 2: **Jayson**, Account 3: **Mary Jane**).
 2. Read the product's final video context (`temp/<product>_plans/*.json`, `scene-analysis.json`, and/or `final-video-analysis.json`) so every caption accurately reflects what is visibly demonstrated in each cut.
-3. Match the **original** videos intended for TikTok drafts (when `> 45s` videos have companion `*_Short.mp4` files, map captions to the **9 original** MP4s, skipping `*_Short.mp4` unless explicitly requested).
+3. Match the **9 account styles** (one caption per style; when `Short` `10–15s`, `Normal` `20–45s`, and `Long` `50s+` duration tiers exist, map to the primary **`Normal`** cut by default while keeping `Short` and `Long` linked via `dashboard/sync_board_catalog.py` so the user can switch durations in Creator Studio Board).
 4. Confirm language: **Taglish (default)** unless the user requested **English** or **Filipino**.
 
 ---

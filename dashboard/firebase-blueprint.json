@@ -1,0 +1,75 @@
+{
+  "entities": {
+    "ProductBoard": {
+      "title": "Product Board",
+      "description": "Per-owner product workspace containing TikTok captions, video links, draft upload statuses, and thumbnail gallery with used/posted tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "maxLength": 128
+        },
+        "slug": {
+          "type": "string",
+          "description": "URL-safe product slug identifier",
+          "maxLength": 100,
+          "pattern": "^[a-z0-9_-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Product display title",
+          "maxLength": 120
+        },
+        "language": {
+          "type": "string",
+          "description": "Caption language label",
+          "maxLength": 32
+        },
+        "videoFolderId": {
+          "type": "string",
+          "description": "Google Drive folder ID for rendered videos",
+          "maxLength": 128
+        },
+        "thumbFolderId": {
+          "type": "string",
+          "description": "Google Drive folder ID for thumbnails",
+          "maxLength": 128
+        },
+        "used": {
+          "type": "boolean",
+          "description": "Whether the product has been flagged as already used/completed"
+        },
+        "posts": {
+          "type": "array",
+          "description": "List of video captions, Drive IDs, draft status, and posted flags"
+        },
+        "thumbnails": {
+          "type": "array",
+          "description": "List of product thumbnails with download URLs and used flags"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last update",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "ownerId",
+        "slug",
+        "name",
+        "language",
+        "used",
+        "posts",
+        "thumbnails",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": "ProductBoard",
+      "description": "Owner-scoped product boards storing captions, video links, thumbnails, and used/posted status."
+    }
+  }
+}
