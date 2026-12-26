@@ -1,15 +1,17 @@
-"""Upload rendered product videos and thumbnails into the source Google Drive product folder.
+"""Upload rendered product videos and thumbnails into the writable Google Drive root folder.
 
-Target Google Drive layout inside the source product folder that was used:
+Target Google Drive layout (Option A — created directly inside the writable `Product Videos/`
+root folder so `gdrive` never hits Google Drive's `drive.file` 404/permission block on
+pre-existing user-created product subfolders):
 
-    <Source Product Folder>/
-    ├── <original raw source clips...>
-    ├── 9 Styles/          <-- rendered videos folder (--videos-folder-name, default: "9 Styles")
-    │   ├── 01_...mp4
-    │   └── ...
-    └── Thumbnails/        <-- sibling folder directly in the source product root (NOT inside 9 Styles/)
-        ├── 01_...jpg
-        └── ...
+    Product Videos/                        <-- writable root folder (--root-folder-id)
+    └── <Product Name> - Outputs/          <-- app-owned product output folder
+        ├── 9 Styles/                      <-- rendered videos (+ any *_Short.mp4 companions)
+        │   ├── 01_...mp4
+        │   └── ...
+        └── Thumbnails/                    <-- sibling folder (NEVER nested inside 9 Styles/)
+            ├── 01_...jpg
+            └── ...
 
 If a file with the same name already exists inside the target subfolder, it is updated
 in-place (`gdrive mutate update`) to avoid duplicates and preserve Drive file IDs/links.
@@ -20,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -27,12 +30,13 @@ import sys
 
 DEFAULT_VIDEOS_FOLDER_NAME = "9 Styles"
 DEFAULT_THUMBNAILS_FOLDER_NAME = "Thumbnails"
+DEFAULT_OUTPUT_FOLDER_SUFFIX = " - Outputs"
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
 
 class DrivePermissionError(RuntimeError):
-    """Raised when gdrive lacks write/visibility access to a pre-existing Drive folder."""
+    """Raised when gdrive lacks write/visibility access to a Drive folder."""
 
 
 def _find_gdrive() -> str:
@@ -40,6 +44,30 @@ def _find_gdrive() -> str:
     if not exe:
         raise FileNotFoundError("Required executable 'gdrive' was not found on PATH.")
     return exe
+
+
+def _extract_drive_id(resp: str | dict | list) -> str:
+    """Extract a Google Drive file/folder ID from JSON dict or plain-text gdrive mutate output."""
+    if isinstance(resp, dict) and resp.get("id"):
+        return str(resp["id"])
+    if isinstance(resp, str):
+        m = re.search(r"\bID:\s*([a-zA-Z0-9_-]{10,})", resp)
+        if m:
+            return m.group(1)
+        m2 = re.search(r"/folders/([a-zA-Z0-9_-]{10,})|/file/d/([a-zA-Z0-9_-]{10,})", resp)
+        if m2:
+            return m2.group(1) or m2.group(2)
+    return ""
+
+
+def format_output_folder_name(product_name: str, suffix: str = DEFAULT_OUTPUT_FOLDER_SUFFIX) -> str:
+    """Return `<Product Name> - Outputs` without duplicating the suffix if already present."""
+    clean = product_name.strip()
+    if not clean:
+        raise ValueError("product_name cannot be empty.")
+    if suffix and not clean.lower().endswith(suffix.lower()):
+        return f"{clean}{suffix}"
+    return clean
 
 
 def _run_gdrive(args: list[str], *, expect_json: bool = False) -> str | dict | list:
@@ -107,10 +135,12 @@ def ensure_subfolder(parent_id: str, name: str) -> str:
     if existing and existing.get("id"):
         return str(existing["id"])
 
-    created = _run_gdrive(["mutate", "mkdir", name, "--parent", parent_id], expect_json=True)
-    if isinstance(created, dict) and created.get("id"):
-        return str(created["id"])
-    # Re-list if CLI returned non-JSON or alternate schema
+    # Note: gdrive `mutate mkdir` prints plain text (only `readonly` commands output JSON).
+    created = _run_gdrive(["mutate", "mkdir", name, "--parent", parent_id], expect_json=False)
+    created_id = _extract_drive_id(created)
+    if created_id:
+        return created_id
+    # Re-list parent folder to reliably resolve the newly created folder's Drive ID.
     entries_after = list_folder_entries(parent_id)
     found = find_child_by_name(entries_after, name, folder_only=True)
     if found and found.get("id"):
@@ -147,56 +177,73 @@ def upload_directory_files(
         else:
             resp = _run_gdrive(
                 ["mutate", "upload", str(file_path), "--parent", drive_folder_id],
-                expect_json=True,
+                expect_json=False,
             )
-            file_id = str(resp.get("id", "")) if isinstance(resp, dict) else ""
+            file_id = _extract_drive_id(resp)
             results.append({"name": file_path.name, "id": file_id, "action": "uploaded"})
     return results
 
 
 def upload_product_outputs(
-    product_folder_id: str,
     *,
+    root_folder_id: str | None = None,
+    product_name: str | None = None,
+    product_folder_id: str | None = None,
     videos_dir: Path | None = None,
     thumbnails_dir: Path | None = None,
     videos_folder_name: str = DEFAULT_VIDEOS_FOLDER_NAME,
     thumbnails_folder_name: str = DEFAULT_THUMBNAILS_FOLDER_NAME,
+    output_folder_suffix: str = DEFAULT_OUTPUT_FOLDER_SUFFIX,
     fallback_root_id: str | None = None,
-    product_name: str | None = None,
     allow_fallback: bool = False,
     update_existing: bool = True,
 ) -> dict:
-    """Upload videos and thumbnails as SIBLING folders directly inside `product_folder_id`.
+    """Upload videos and thumbnails as SIBLING folders under `<root>/<Product Name> - Outputs/`.
 
-    Layout inside target root folder:
-      - `<target_root>/<videos_folder_name>/`      (default: `9 Styles/`)
-      - `<target_root>/<thumbnails_folder_name>/`  (default: `Thumbnails/`)
+    Recommended Option A layout (avoids Google Drive `drive.file` scope blocks on pre-existing
+    source product subfolders):
+      - `<root_folder_id>/<Product Name> - Outputs/<videos_folder_name>/`      (default: `9 Styles/`)
+      - `<root_folder_id>/<Product Name> - Outputs/<thumbnails_folder_name>/`  (default: `Thumbnails/`)
+
+    If `root_folder_id` is omitted and only `product_folder_id` is supplied, uploads directly as
+    siblings inside `product_folder_id` (backward-compatible direct mode).
     """
     if videos_dir is None and thumbnails_dir is None:
         raise ValueError("Provide at least one of videos_dir or thumbnails_dir.")
 
-    target_root_id = product_folder_id
     used_fallback = False
+    output_folder_name: str | None = None
 
-    try:
-        writable = check_folder_writable(product_folder_id)
-        if not writable:
-            raise DrivePermissionError(
-                f"gdrive does not have canAddChildren permission on source folder '{product_folder_id}'."
-            )
-    except DrivePermissionError as exc:
-        if not allow_fallback or not fallback_root_id or not product_name:
-            raise DrivePermissionError(
-                f"Cannot write into source Drive folder '{product_folder_id}' ({exc}). "
-                "Grant gdrive access / attach this specific product folder in Project Resources "
-                f"(https://drive.google.com/drive/folders/{product_folder_id}), "
-                "or re-run with --allow-fallback --fallback-root-id <ROOT_ID> --product-name '<Name>'."
-            ) from exc
-        target_root_id = ensure_subfolder(fallback_root_id, product_name.strip())
-        used_fallback = True
+    if root_folder_id:
+        if not product_name or not product_name.strip():
+            raise ValueError("product_name is required when uploading into root_folder_id.")
+        output_folder_name = format_output_folder_name(product_name, suffix=output_folder_suffix)
+        target_root_id = ensure_subfolder(root_folder_id, output_folder_name)
+    elif product_folder_id:
+        target_root_id = product_folder_id
+        try:
+            writable = check_folder_writable(product_folder_id)
+            if not writable:
+                raise DrivePermissionError(
+                    f"gdrive does not have canAddChildren permission on folder '{product_folder_id}'."
+                )
+        except DrivePermissionError as exc:
+            if not allow_fallback or not fallback_root_id or not product_name:
+                raise DrivePermissionError(
+                    f"Cannot write into Drive folder '{product_folder_id}' ({exc}). "
+                    "Use --root-folder-id <PRODUCT_VIDEOS_ROOT_ID> --product-name '<Name>' "
+                    "to create '<Name> - Outputs/' directly in the writable root folder."
+                ) from exc
+            output_folder_name = format_output_folder_name(product_name, suffix=output_folder_suffix)
+            target_root_id = ensure_subfolder(fallback_root_id, output_folder_name)
+            used_fallback = True
+    else:
+        raise ValueError("Provide --root-folder-id + --product-name (recommended) or --product-folder-id.")
 
     summary: dict = {
+        "root_folder_id": root_folder_id or fallback_root_id,
         "source_product_folder_id": product_folder_id,
+        "output_folder_name": output_folder_name,
         "target_root_folder_id": target_root_id,
         "target_root_url": f"https://drive.google.com/drive/folders/{target_root_id}",
         "used_fallback": used_fallback,
@@ -345,8 +392,8 @@ def stage_colab_job(
                 _run_gdrive(["mutate", "update", fid, str(analysis_file)])
                 uploaded_plans.append({"name": analysis_file.name, "id": fid, "action": "updated"})
             else:
-                resp = _run_gdrive(["mutate", "upload", str(analysis_file), "--parent", plans_drive_id], expect_json=True)
-                fid = str(resp.get("id", "")) if isinstance(resp, dict) else ""
+                resp = _run_gdrive(["mutate", "upload", str(analysis_file), "--parent", plans_drive_id], expect_json=False)
+                fid = _extract_drive_id(resp)
                 uploaded_plans.append({"name": analysis_file.name, "id": fid, "action": "uploaded"})
         plans_override = f"{job_folder_name}/plans"
 
@@ -396,8 +443,8 @@ def stage_colab_job(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Upload rendered 9-style videos and thumbnails as sibling folders directly inside "
-            "the source Google Drive product folder (<SourceFolder>/9 Styles and <SourceFolder>/Thumbnails), "
+            "Upload rendered 9-style videos and thumbnails as sibling folders inside "
+            "<Product Videos Root>/<Product Name> - Outputs/ (9 Styles/ and Thumbnails/), "
             "or stage plans/crops and configure colab_pipeline.ipynb for a 1-click Google Colab GPU run."
         )
     )
@@ -407,36 +454,46 @@ def main(argv: list[str] | None = None) -> int:
         help="Stage plans/scene-analysis/thumb crops to Drive and pre-configure colab_pipeline.ipynb",
     )
     parser.add_argument(
+        "--root-folder-id",
+        default=None,
+        help="Writable Google Drive Product Videos root folder ID (recommended Option A: creates '<Product Name> - Outputs/' directly in root)",
+    )
+    parser.add_argument(
+        "--output-folder-suffix",
+        default=DEFAULT_OUTPUT_FOLDER_SUFFIX,
+        help=f"Suffix appended to --product-name under --root-folder-id (default: '{DEFAULT_OUTPUT_FOLDER_SUFFIX}')",
+    )
+    parser.add_argument(
         "--product-folder-id",
         default=None,
-        help="Google Drive folder ID of the source product folder that was used (required unless --stage-colab)",
+        help="Optional direct writable Drive folder ID (only use if gdrive has write access directly inside that folder)",
     )
     parser.add_argument("--videos-dir", type=Path, default=None, help="Local directory containing rendered .mp4 videos")
     parser.add_argument("--thumbnails-dir", type=Path, default=None, help="Local directory containing generated thumbnails")
     parser.add_argument(
         "--videos-folder-name",
         default=DEFAULT_VIDEOS_FOLDER_NAME,
-        help=f"Subfolder name for rendered videos inside the source product folder (default: '{DEFAULT_VIDEOS_FOLDER_NAME}')",
+        help=f"Subfolder name for rendered videos (default: '{DEFAULT_VIDEOS_FOLDER_NAME}')",
     )
     parser.add_argument(
         "--thumbnails-folder-name",
         default=DEFAULT_THUMBNAILS_FOLDER_NAME,
-        help=f"Sibling subfolder name for thumbnails inside the source product folder (default: '{DEFAULT_THUMBNAILS_FOLDER_NAME}')",
+        help=f"Sibling subfolder name for thumbnails (default: '{DEFAULT_THUMBNAILS_FOLDER_NAME}')",
     )
     parser.add_argument(
         "--fallback-root-id",
         default=None,
-        help="Optional fallback parent Drive folder ID (used ONLY when --allow-fallback is set)",
+        help="Optional fallback parent Drive folder ID (used ONLY when --product-folder-id is blocked and --allow-fallback is set)",
     )
     parser.add_argument(
         "--product-name",
         default=None,
-        help="Product folder name (for --allow-fallback or --stage-colab)",
+        help="Product name (required with --root-folder-id, --allow-fallback, or --stage-colab)",
     )
     parser.add_argument(
         "--allow-fallback",
         action="store_true",
-        help="Allow falling back to <fallback-root-id>/<product-name>/ if gdrive lacks write access to --product-folder-id",
+        help="Allow falling back to <fallback-root-id>/<product-name> - Outputs/ if --product-folder-id is blocked",
     )
     parser.add_argument(
         "--staging-root-id",
@@ -493,17 +550,21 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, indent=2))
         return 0
 
-    if not args.product_folder_id:
-        parser.error("--product-folder-id is required unless --stage-colab is set.")
+    if not args.root_folder_id and not args.product_folder_id:
+        parser.error("Provide --root-folder-id + --product-name (recommended) or --product-folder-id.")
+    if args.root_folder_id and not args.product_name:
+        parser.error("--product-name is required when using --root-folder-id.")
 
     result = upload_product_outputs(
+        root_folder_id=args.root_folder_id,
+        product_name=args.product_name,
         product_folder_id=args.product_folder_id,
         videos_dir=args.videos_dir,
         thumbnails_dir=args.thumbnails_dir,
         videos_folder_name=args.videos_folder_name,
         thumbnails_folder_name=args.thumbnails_folder_name,
+        output_folder_suffix=args.output_folder_suffix,
         fallback_root_id=args.fallback_root_id,
-        product_name=args.product_name,
         allow_fallback=args.allow_fallback,
         update_existing=not args.no_update_existing,
     )

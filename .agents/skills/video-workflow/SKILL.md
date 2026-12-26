@@ -356,17 +356,19 @@ the separate **`graphic-designer`** agent (`.agents/agents/graphic-designer.md`,
      `1080×1920` (avoiding blurry Lanczos or waxy Real-ESRGAN smoothing), plus mandatory visual QA
      before delivery.
 
-## 4.5. Google Drive Delivery Layout (Source Product Folder Root)
+## 4.5. Google Drive Delivery Layout (`Product Videos/` Root — Option A)
 
-Whenever delivering finished videos and thumbnails to Google Drive, ALWAYS place both output folders
-as **siblings directly inside the source product folder that was used** (never dump them outside the
-product folder, and NEVER nest `Thumbnails/` inside the 9-videos folder):
+Because Google Drive's `drive.file` OAuth scope blocks `gdrive` from creating subfolders inside
+pre-existing user-created product folders (returning `404` / permission denied even when shared as
+Editor), ALWAYS create an app-owned product output folder **directly inside the writable
+`Product Videos/` root folder**, with `9 Styles/` and `Thumbnails/` as **siblings inside it**
+(NEVER nest `Thumbnails/` inside `9 Styles/`):
 
 ```text
-<Source Product Folder>/           # e.g. Omega Tumbler Gray/
-├── <raw source videos...>
-├── 9 Styles/                      # the 9 rendered videos folder
-└── Thumbnails/                    # sibling directly in the source product root (NOT inside 9 Styles/)
+Product Videos/                          # writable root folder (--root-folder-id)
+└── <Product Name> - Outputs/            # app-owned product output folder (always writable!)
+    ├── 9 Styles/                        # 9 rendered videos (+ any *_Short.mp4 companions)
+    └── Thumbnails/                      # sibling folder (NOT inside 9 Styles/)
 ```
 
 Use [`upload_to_drive.py`](../../../upload_to_drive.py) to enforce this layout and update existing
@@ -374,15 +376,12 @@ files in-place without duplicates:
 
 ```bash
 python upload_to_drive.py \
-  --product-folder-id "<SOURCE_PRODUCT_FOLDER_ID>" \
+  --root-folder-id "<DRIVE_PRODUCT_VIDEOS_ROOT_ID>" \
+  --product-name "<Product Name>" \
   --videos-dir "output/<product>_9styles" \
   --thumbnails-dir "output/<product>_thumbnails"
 ```
 
-- If `gdrive` returns permission denied on a pre-existing subfolder (due to Google Drive's
-  `drive.file` OAuth scope), **stop and inform the user** with the exact folder link so they can
-  grant access / attach that source product folder in Project Resources (only use `--allow-fallback
-  --fallback-root-id <ROOT_ID> --product-name "<Name>"` if the user approves a fallback).
 - **Google Colab GPU Acceleration (`colab_pipeline.ipynb` + `--stage-colab` + `--hwaccel auto`):**
   When the user chooses **Google Colab GPU** at the start of the run (recommended for full 9-video +
   9-thumbnail batches: ~2–3× faster via NVIDIA `h264_nvenc`, ~30s $0 optical GPU bokeh thumbnails

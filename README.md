@@ -129,10 +129,11 @@ By default, the agent generates **3 distinct muted videos per account (9 total)*
        --thumb-crops-dir "temp/thumb_src_product" \
        --colab-notebook-id "<DRIVE_COLAB_NOTEBOOK_FILE_ID>"
      ```
-   - Upload locally rendered videos and thumbnails into the source Google Drive product folder as sibling folders (`<Source Product Folder>/9 Styles/` and `<Source Product Folder>/Thumbnails/`):
+   - Upload locally rendered videos and thumbnails into the writable Google Drive `Product Videos/` root under `<Product Name> - Outputs/` (`9 Styles/` and sibling `Thumbnails/`):
      ```bash
      python upload_to_drive.py \
-       --product-folder-id "<SOURCE_PRODUCT_FOLDER_ID>" \
+       --root-folder-id "<DRIVE_PRODUCT_VIDEOS_ROOT_ID>" \
+       --product-name "<Product Name>" \
        --videos-dir "output/<product>_9styles" \
        --thumbnails-dir "output/<product>_thumbnails"
      ```

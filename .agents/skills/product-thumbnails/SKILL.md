@@ -95,12 +95,13 @@ Always follow this exact order to minimize `GEMINI_API_KEY` spend:
    - Verify **creamy `f/1.2` bokeh & subject pop**.
    - Verify **hands and lighting** match each account's `display_name` persona (warm amber + natural male hands for male accounts; clean neutral-white lighting + naturally feminine hands on the real desk for female accounts).
    - Never re-roll the whole batch when fixing 1 shot — regenerate **only** the failing filename(s) (via `generate_image` or `--only <filename> --overwrite`).
-2. **Google Drive Delivery Layout (Sibling `Thumbnails/` in Source Product Root):**
-   - Upload all 9 verified thumbnails into a **`Thumbnails/` folder directly inside the source product's root Google Drive folder that was used** (e.g., `Omega Tumbler Gray/Thumbnails/`), as a **sibling** of the 9-videos folder — **NEVER** nested inside the 9-videos folder (`9 Styles/`).
-   - Use [`upload_to_drive.py`](../../../upload_to_drive.py) so existing files are updated in-place and `gdrive` write permission on the source product folder is checked first:
+2. **Google Drive Delivery Layout (`Product Videos/` Root — Option A):**
+   - Upload all 9 verified thumbnails into **`Product Videos/<Product Name> - Outputs/Thumbnails/`** directly inside the writable `Product Videos/` root folder — as a **sibling** of `9 Styles/` (NEVER nested inside `9 Styles/`, and never failing on pre-existing user-created product subfolders blocked by Google Drive's `drive.file` scope).
+   - Use [`upload_to_drive.py`](../../../upload_to_drive.py) so existing files are updated in-place without duplicates:
      ```bash
      python upload_to_drive.py \
-       --product-folder-id "<SOURCE_PRODUCT_FOLDER_ID>" \
+       --root-folder-id "<DRIVE_PRODUCT_VIDEOS_ROOT_ID>" \
+       --product-name "<Product Name>" \
        --thumbnails-dir "output/<product>_thumbnails"
      ```
-   - If `gdrive` lacks write permission on that pre-existing subfolder (Google Drive's `drive.file` scope), stop and ask the user to grant access / attach that source product folder before uploading (or ask whether they want `--allow-fallback`). Provide a clickable folder bookmark once uploaded.
+   - Provide a clickable folder bookmark once uploaded.

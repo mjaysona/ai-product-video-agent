@@ -112,7 +112,63 @@ class TestUploadToDrive(unittest.TestCase):
                     )
             self.assertIn("SRC_LOCKED", str(ctx.exception))
 
-    def test_explicit_fallback_preserves_sibling_structure_under_product_folder(self) -> None:
+    def test_option_a_uploads_under_product_outputs_folder_in_root_with_plaintext_mutate(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            vids_dir = root / "videos"
+            thumbs_dir = root / "thumbs"
+            vids_dir.mkdir()
+            thumbs_dir.mkdir()
+            (vids_dir / "01_Armando_Slow_V1.mp4").write_bytes(b"mp4")
+            (thumbs_dir / "01_Armando_Thumb_V1.jpg").write_bytes(b"jpg")
+
+            mkdir_calls: list[tuple[str, str]] = []
+            upload_calls: list[tuple[str, str]] = []
+
+            def fake_run(args: list[str], *, expect_json: bool = False):
+                if args[:2] == ["readonly", "ls"]:
+                    return []
+                if args[:2] == ["mutate", "mkdir"]:
+                    self.assertFalse(expect_json)
+                    name, parent = args[2], args[4]
+                    mkdir_calls.append((name, parent))
+                    return f"Created folder: {name} (ID: id_{name.replace(' ', '_')})"
+                if args[:2] == ["mutate", "upload"]:
+                    self.assertFalse(expect_json)
+                    fpath, parent = Path(args[2]).name, args[4]
+                    upload_calls.append((fpath, parent))
+                    return f"Uploaded: {fpath} (ID: file_{fpath.replace('.', '_')})"
+                raise AssertionError(f"Unexpected gdrive call: {args}")
+
+            with mock.patch.object(upload_to_drive, "_run_gdrive", side_effect=fake_run):
+                res = upload_to_drive.upload_product_outputs(
+                    root_folder_id="ROOT_PRODUCT_VIDEOS",
+                    product_name="Brown Leather Sling Bag 01",
+                    videos_dir=vids_dir,
+                    thumbnails_dir=thumbs_dir,
+                )
+
+            self.assertEqual(res["output_folder_name"], "Brown Leather Sling Bag 01 - Outputs")
+            self.assertEqual(
+                mkdir_calls,
+                [
+                    ("Brown Leather Sling Bag 01 - Outputs", "ROOT_PRODUCT_VIDEOS"),
+                    ("9 Styles", "id_Brown_Leather_Sling_Bag_01_-_Outputs"),
+                    ("Thumbnails", "id_Brown_Leather_Sling_Bag_01_-_Outputs"),
+                ],
+            )
+            self.assertEqual(res["videos"]["parent_folder_id"], "id_Brown_Leather_Sling_Bag_01_-_Outputs")
+            self.assertEqual(res["thumbnails"]["parent_folder_id"], "id_Brown_Leather_Sling_Bag_01_-_Outputs")
+            self.assertNotEqual(res["thumbnails"]["parent_folder_id"], res["videos"]["folder_id"])
+            self.assertEqual(
+                upload_calls,
+                [
+                    ("01_Armando_Slow_V1.mp4", "id_9_Styles"),
+                    ("01_Armando_Thumb_V1.jpg", "id_Thumbnails"),
+                ],
+            )
+
+    def test_explicit_fallback_preserves_sibling_structure_under_product_outputs_folder(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             vids_dir = root / "v"
@@ -150,13 +206,13 @@ class TestUploadToDrive(unittest.TestCase):
             self.assertEqual(
                 mkdir_calls,
                 [
-                    ("Omega Tumbler Gray", "ROOT_PRODUCT_VIDEOS"),
-                    ("9 Styles", "id_Omega_Tumbler_Gray"),
-                    ("Thumbnails", "id_Omega_Tumbler_Gray"),
+                    ("Omega Tumbler Gray - Outputs", "ROOT_PRODUCT_VIDEOS"),
+                    ("9 Styles", "id_Omega_Tumbler_Gray_-_Outputs"),
+                    ("Thumbnails", "id_Omega_Tumbler_Gray_-_Outputs"),
                 ],
             )
-            self.assertEqual(res["videos"]["parent_folder_id"], "id_Omega_Tumbler_Gray")
-            self.assertEqual(res["thumbnails"]["parent_folder_id"], "id_Omega_Tumbler_Gray")
+            self.assertEqual(res["videos"]["parent_folder_id"], "id_Omega_Tumbler_Gray_-_Outputs")
+            self.assertEqual(res["thumbnails"]["parent_folder_id"], "id_Omega_Tumbler_Gray_-_Outputs")
 
     def test_configure_colab_notebook_and_stage_colab_job(self) -> None:
         import json
