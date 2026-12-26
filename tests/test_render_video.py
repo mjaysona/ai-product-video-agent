@@ -272,6 +272,36 @@ class TestRenderVideo(unittest.TestCase):
         self.assertEqual(summary[0]["count"], 2)
         self.assertEqual((summary[0]["window_start_sec"], summary[0]["window_end_sec"]), (10.0, 13.4))
 
+    def test_beat_bounce_rapid_clips_use_single_alternating_zoom_and_contiguity_check(self) -> None:
+        # Rapid action_sequence_group or < 1.0s clips on beat_bounce MUST NOT get multi-pulse bounce curves;
+        # they alternate 1 clean zoom-in (1.00->1.12) and 1 clean zoom-out (1.12->1.00) per clip.
+        seq_clips = [
+            {"start_sec": 113.5, "end_sec": 114.15, "action_sequence_group": "bag_pack"},
+            {"start_sec": 118.55, "end_sec": 119.25, "action_sequence_group": "bag_pack"},
+            {"start_sec": 122.35, "end_sec": 123.30, "action_sequence_group": "bag_pack"},
+        ]
+        c0 = render_video.resolve_clip_settings(seq_clips[0], index=10, total=20, style="account2_fast_v2")
+        c1 = render_video.resolve_clip_settings(seq_clips[1], index=11, total=20, style="account2_fast_v2")
+        c2 = render_video.resolve_clip_settings(seq_clips[2], index=12, total=20, style="account2_fast_v2")
+        self.assertEqual((c0["zoom_curve"], c0["zoom_start"], c0["zoom_end"]), ("ease_in_out", 1.00, 1.12))
+        self.assertEqual((c1["zoom_curve"], c1["zoom_start"], c1["zoom_end"]), ("ease_in_out", 1.12, 1.00))
+        self.assertEqual((c2["zoom_curve"], c2["zoom_start"], c2["zoom_end"]), ("ease_in_out", 1.00, 1.12))
+
+        # Normal >= 1.0s clip on beat_bounce still receives standard beat_bounce pulse curve
+        normal_clip = {"start_sec": 10.0, "end_sec": 12.6}  # 2.6 / 1.5 = 1.73s
+        cn = render_video.resolve_clip_settings(normal_clip, index=4, total=20, style="account2_fast_v2")
+        self.assertIn(cn["zoom_curve"], ("drum_fast_slow", "double_pump", "drum_slow_fast", "bounce_in_out"))
+
+        # Split non-contiguous action_sequence_group clips MUST fail validate_style_plan
+        split_seq = [
+            {"start_sec": 10.0, "end_sec": 10.7, "action_sequence_group": "bag_pack"},
+            {"start_sec": 12.0, "end_sec": 12.7, "action_sequence_group": "bag_pack"},
+            {"start_sec": 30.0, "end_sec": 32.0},  # unrelated clip splitting the sequence!
+            {"start_sec": 15.0, "end_sec": 15.7, "action_sequence_group": "bag_pack"},
+        ]
+        errs = render_video.validate_style_plan(split_seq, "account2_fast_v2")
+        self.assertTrue(any("splits action_sequence_group" in e for e in errs), f"Expected split error, got: {errs}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -149,14 +149,23 @@ subtitles or captions unless the user explicitly specifies in their instruction 
      with the same `"action_sequence_group"` label (e.g., `"bag_drop_1"`).
   2. **Mandatory `0.1s` frame-strip timing check ($0):** Because Gemini samples at `2.0 fps`
      (`0.5s` step), ALWAYS run `python render_video.py --sequence-sheet "<source.mp4>" --seq-start <s1> --seq-end <s2> --output "temp/seq_<group>.jpg"` and inspect it via `view_file` to pick the exact **mid-drop start frame** (no empty hand reach) and **exact action-completion cut frame** (the instant the item drops/lands) for every item.
-  3. **Rapid action-completion switching (ONLY for the grouped sequence):** Use **100% instant hard
-     cuts** between items (zero fades, zero lingering hand pull-back), allowing individual beats as
-     short as `~0.35–0.9s` ONLY inside that grouped sequence, with **account-aware speeds**
-     (`render_video.py` applies these automatically when `"action_sequence_group"` has `>= 2`
-     clips):
+  3. **Rapid action-completion switching (ONLY for the grouped sequence — ONE continuous block):**
+     Use **100% instant hard cuts** between items (zero fades, zero lingering hand pull-back),
+     allowing individual beats as short as `~0.35–0.9s` ONLY inside that grouped sequence, with
+     **account-aware speeds** (`render_video.py` applies these automatically when
+     `"action_sequence_group"` has `>= 2` clips):
      - **Account 1 (Slow):** `1.0x` natural speed, tight drop-to-drop hard cuts (`~0.6–0.9s`/item).
      - **Account 2 (Fast):** `1.5x` (or `1.5x–2.0x` on V3) rapid-fire cuts (`~0.35–0.65s`/item).
+       On `beat_bounce` (`account2_fast_v2`), **NEVER** apply dizzying multi-bounce pulses inside
+       rapid `< 1.0s` / sequence clips — `render_video.py` automatically uses **1 single clean
+       alternating zoom per clip** (`zoom in 1.00 → 1.12` on clip 1, `zoom out 1.12 → 1.00` on
+       clip 2, etc.).
      - **Account 3 (Normal):** `1.4x` (`1.3x–1.5x`) snappy cuts (`~0.45–0.75s`/item).
+     - **Keep related same-action sequences together in ONE continuous block (never split across
+       the timeline — even in `account2_fast_v3`):** If the footage packs multiple pockets or
+       performs related rapid drops of the same action from the same desk setup, run all of them
+       back-to-back as **one unbroken montage block** rather than splitting part of the packing at
+       `0:10`, cutting to unrelated shots, and resuming packing again later in the timeline.
      Hold an extra `~0.2–0.3s` on the **final item** (or cut directly into closing/zipping the bag)
      so the montage lands cleanly, then resume the account's normal preset rules for the rest of
      the video.
@@ -227,14 +236,19 @@ subtitles or captions unless the user explicitly specifies in their instruction 
   `fast_in_out` zooms across clips + cubic `fast_in_settle` (`1.14 → 1.00`) on the final closing
   shot. Size raw clips `~2.1–2.9s` (`~3.0–3.5s` final) so output clips stay `>= 1.0s` visible.
 - **`account2_fast_v2` — Zero-Box Beat-Bounce Blitz:** `1.5x`, **no box / skip unboxing**,
-  **cut-synced drum-beat bounce zooms (`1.00 → 1.22x`)** (`zoom_mode: "beat_bounce"`). Every clip
-  surges to peak `1.22x` right at the cut and the next clip catches at `1.22x` so scene switches
-  ride the final bounce smoothly (`bounce_open`, `drum_fast_slow`, `double_pump`, `drum_slow_fast`,
-  `bounce_in_out`, `bounce_close`).
+  **cut-synced drum-beat bounce zooms (`1.00 → 1.22x`)** (`zoom_mode: "beat_bounce"`). Every normal
+  `>= 1.0s` clip surges to peak `1.22x` right at the cut and the next clip catches at `1.22x` so
+  scene switches ride the final bounce smoothly (`bounce_open`, `drum_fast_slow`, `double_pump`,
+  `drum_slow_fast`, `bounce_in_out`, `bounce_close`). For rapid-cut `< 1.0s` or
+  `action_sequence_group` clips, `render_video.py` automatically disables multi-pulse bounces and
+  uses **1 single clean alternating zoom per clip** (`1.00 → 1.12` zoom in, then `1.12 → 1.00`
+  zoom out) so fast cuts never feel dizzying.
 - **`account2_fast_v3` — Velocity & Boomerang Remix:** **Non-chronological** wild remix (shorter
   total runtime, high variety of motion) with **at least 3–4 distinct reverse-playback
-  (`"ramp_down_boomerang"`) scenarios** distributed across the edit (NEVER just 1 reverse clip!).
-  Uses lighter bounce (`1.16x`) mixed with zero-bounce flash cuts, set per clip via `"velocity_mode"`:
+  (`"ramp_down_boomerang"`) scenarios** distributed across the edit (NEVER just 1 reverse clip!),
+  while keeping **all related same-action sequences together in ONE single continuous block** (never
+  split packing items into a bag across two separate parts of the timeline). Uses lighter bounce
+  (`1.16x`) mixed with zero-bounce flash cuts, set per clip via `"velocity_mode"`:
   - `"ramp_up"`: smooth quadratic speed ramp (`1.0x → 2.78x`) accelerating into the final bounce at the cut (`velocity_ramp_up`).
   - `"ramp_down_boomerang"` (**minimum 3–4 clips per video**): 4-part reverse-playback boomerang — eases down to `1.0x` on the first bounce, speeds up forward, reverses playback in the span of the bounce, then reverses forward again (`velocity_boomerang`). Pick visually dynamic actions (pours, lid flips, handle lifts, product turns/entries, collar clips) so each reverse playback pops!
   - `"flash_clean"`: ultra-fast `0.7–1.0s` clip at `2.2x–2.4x` with **zero zoom/bounce** for immediate snappy switching.

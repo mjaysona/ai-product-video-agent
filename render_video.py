@@ -179,6 +179,20 @@ def validate_style_plan(clips: list[dict], style: str | None, *, tol: float = 0.
             seq_counts[grp] = seq_counts.get(grp, 0) + 1
     qualified_groups = {g for g, cnt in seq_counts.items() if cnt >= 2}
 
+    # Ensure each qualified action_sequence_group stays in ONE contiguous block (never split across the timeline)
+    seen_groups: set[str] = set()
+    prev_grp = ""
+    for idx, c in enumerate(clips):
+        grp = str(c.get("action_sequence_group") or "").strip()
+        if grp in qualified_groups:
+            if grp != prev_grp and grp in seen_groups:
+                errors.append(
+                    f"Clip #{idx + 1} splits action_sequence_group '{grp}' into multiple parts of the timeline; "
+                    "keep all clips of the same action sequence together in one continuous block."
+                )
+            seen_groups.add(grp)
+        prev_grp = grp
+
     # Forbid mid-sequence fade transitions between consecutive beats in the same action_sequence_group
     for idx, c in enumerate(clips):
         grp = str(c.get("action_sequence_group") or "").strip()
@@ -750,17 +764,23 @@ def resolve_clip_settings(
                 z0, z1, curve = fast_zoom_max, 1.0, "fast_in_out"
         elif zmode == "beat_bounce":
             beat_cycle = ("drum_fast_slow", "double_pump", "drum_slow_fast", "bounce_in_out")
-            all_valid = beat_cycle + ("bounce_open", "bounce_close")
+            all_valid = beat_cycle + ("bounce_open", "bounce_close", "ease_in_out", "fast_in_out")
             override = str(clip.get("zoom_curve") or "").strip().lower()
-            z0, z1 = 1.0, 1.22
+            est_out_dur = (end_sec - start_sec) / max(speed, 1e-6)
             if override in all_valid:
+                z0, z1 = (1.0, 1.12) if override in ("ease_in_out", "fast_in_out") else (1.0, 1.22)
                 curve = override
+            elif in_action_seq or est_out_dur < 1.0:
+                # Rapid-cut clips (< 1.0s or inside action_sequence_group): avoid dizzying multi-pulse
+                # bounces — use 1 single clean zoom-in on one clip, then 1 zoom-out on the next clip.
+                z0, z1 = (1.00, 1.12) if index % 2 == 0 else (1.12, 1.00)
+                curve = "ease_in_out"
             elif index == 0:
-                curve = "bounce_open"
+                z0, z1, curve = 1.0, 1.22, "bounce_open"
             elif is_last:
-                curve = "bounce_close"
+                z0, z1, curve = 1.0, 1.22, "bounce_close"
             else:
-                curve = beat_cycle[(index - 1) % len(beat_cycle)]
+                z0, z1, curve = 1.0, 1.22, beat_cycle[(index - 1) % len(beat_cycle)]
         elif zmode == "fast_punch_in":
             if is_last:
                 z0, z1, curve = fast_zoom_max, 1.0, "fast_in_settle"
