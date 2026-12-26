@@ -20,6 +20,9 @@ TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/"
 USER_INFO_URL = "https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name"
 DEFAULT_REDIRECT_URI = "https://monocerum.github.io/ai-product-video-agent/"
 DEFAULT_CHUNK_SIZE = 64 * 1024 * 1024  # 64 MB (single chunk for <= 64 MB videos)
+MIN_CHUNK_SIZE = 5 * 1024 * 1024  # 5 MB TikTok minimum multipart chunk size
+MAX_SINGLE_CHUNK_SIZE = 64 * 1024 * 1024  # 64 MB TikTok maximum chunk size
+MULTIPART_CHUNK_SIZE = 10 * 1024 * 1024  # 10 MB reliable multipart chunk size for > 64 MB videos
 POLL_TIMEOUT_SECONDS = 300
 
 
@@ -222,6 +225,34 @@ def _post_json(url: str, token: str, payload: dict) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _compute_chunk_plan(video_size: int, chunk_size: int = DEFAULT_CHUNK_SIZE) -> tuple[int, int]:
+    """Compute TikTok-compliant (chunk_size, total_chunk_count) for any video_size.
+
+    TikTok Content Posting API rules:
+    - Single-chunk upload (total_chunk_count == 1) is only valid when video_size <= 64 MB
+      and chunk_size == video_size.
+    - For video_size > 64 MB (or explicit smaller chunk_size), chunk_size must be in
+      [5 MB, 64 MB] and total_chunk_count = video_size // chunk_size >= 2 (trailing bytes
+      are appended to the final chunk, which stays well under TikTok's 128 MB max).
+    """
+    if video_size <= MAX_SINGLE_CHUNK_SIZE and video_size <= chunk_size:
+        return video_size, 1
+
+    if chunk_size >= MAX_SINGLE_CHUNK_SIZE:
+        effective_chunk = MULTIPART_CHUNK_SIZE
+    else:
+        effective_chunk = min(max(chunk_size, MIN_CHUNK_SIZE), MAX_SINGLE_CHUNK_SIZE)
+
+    if video_size // effective_chunk < 2:
+        effective_chunk = max(MIN_CHUNK_SIZE, min(MULTIPART_CHUNK_SIZE, video_size // 2))
+
+    total_chunks = max(1, video_size // effective_chunk)
+    if total_chunks > 1000:
+        effective_chunk = min(MAX_SINGLE_CHUNK_SIZE, math.ceil(video_size / 1000))
+        total_chunks = max(1, video_size // effective_chunk)
+    return effective_chunk, total_chunks
+
+
 def upload_draft(video_path: Path, chunk_size: int = DEFAULT_CHUNK_SIZE, account: str | None = None) -> dict:
     if not video_path.is_file():
         raise FileNotFoundError(f"Video not found: {video_path}")
@@ -231,8 +262,7 @@ def upload_draft(video_path: Path, chunk_size: int = DEFAULT_CHUNK_SIZE, account
     if video_size <= 0:
         raise ValueError(f"Video file is empty: {video_path}")
 
-    effective_chunk = min(chunk_size, video_size)
-    total_chunks = max(1, video_size // effective_chunk)
+    effective_chunk, total_chunks = _compute_chunk_plan(video_size, chunk_size)
 
     init_payload = {
         "source_info": {
