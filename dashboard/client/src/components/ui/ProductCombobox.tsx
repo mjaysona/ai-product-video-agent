@@ -55,7 +55,7 @@ export function ProductCombobox({
           className={cn(
             'flex items-center justify-between gap-2.5 text-left transition-colors border border-zinc-800 bg-zinc-900/90 hover:border-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70',
             compact
-              ? 'h-9 px-3 rounded-xl min-w-[190px] sm:min-w-[230px] max-w-full'
+              ? 'h-8 px-2.5 rounded-lg min-w-0 max-w-[135px] sm:max-w-[220px]'
               : 'w-full px-4 py-3 rounded-2xl'
           )}
         >

@@ -17,13 +17,14 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import {
   ArrowLeft,
-  ArrowRight,
   ChevronLeft,
   ChevronRight,
   Clapperboard,
   Copy,
   CopyPlus,
   GripVertical,
+  Maximize2,
+  Minimize2,
   Minus,
   Pause,
   Play,
@@ -99,9 +100,9 @@ function SortableClipBlock({
       {...attributes}
       {...listeners}
       className={cn(
-        'relative h-20 rounded-xl border bg-zinc-900 overflow-hidden shrink-0 cursor-grab active:cursor-grabbing select-none transition-shadow',
+        'relative h-[72px] rounded-xl border bg-zinc-900 overflow-hidden shrink-0 cursor-grab active:cursor-grabbing select-none transition-shadow',
         isSelected
-          ? 'ring-2 ring-amber-400 border-amber-400 shadow-lg shadow-amber-500/10'
+          ? 'ring-2 ring-amber-400 border-amber-400 shadow-lg shadow-amber-500/15'
           : 'border-zinc-700/90 hover:border-zinc-500',
         isDragging && 'opacity-50 z-30 shadow-2xl'
       )}
@@ -128,7 +129,7 @@ function SortableClipBlock({
           <p className="text-[10px] font-medium text-zinc-100 truncate leading-tight">
             {seg.clip.label}
           </p>
-          <p className="text-[9px] font-mono text-zinc-300">{seg.dur.toFixed(1)}s</p>
+          <p className="text-[9px] font-mono text-zinc-300 leading-none">{seg.dur.toFixed(1)}s</p>
         </div>
       </div>
     </div>
@@ -195,12 +196,30 @@ export function EditorPage() {
     return availablePosts[0];
   }, [availablePosts, search.video]);
 
-  // Playback & transition refs (imperative for 60fps smooth canvas transitions & RAF playhead)
+  // Playback & transition refs
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const trBadgeRef = useRef<HTMLSpanElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
+
+  // Row 1 Preview Fill / Pinch-Zoom-Out state
+  // previewFill: 1.0 = full Row 1 cover (no spacing), 0.0 = shrunk to exact Row 1 height centered (9:16 fit)
+  const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
+  const [videoAspect, setVideoAspect] = useState(9 / 16);
+  const [previewFill, setPreviewFill] = useState(1);
+  const [showPinchHud, setShowPinchHud] = useState(false);
+
+  const previewFillRef = useRef(previewFill);
+  previewFillRef.current = previewFill;
+  const stageSizeRef = useRef(stageSize);
+  stageSizeRef.current = stageSize;
+  const videoAspectRef = useRef(videoAspect);
+  videoAspectRef.current = videoAspect;
+  const previewPinchRef = useRef<{ startDist: number; startWidth: number } | null>(null);
+  const ignoreNextStageTapRef = useRef(false);
+  const pinchHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimelineTime, setCurrentTimelineTime] = useState(0);
@@ -213,8 +232,114 @@ export function EditorPage() {
   const seekFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const trBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transitionTokenRef = useRef(0);
-  const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
+  const timelinePinchRef = useRef<{ dist: number; zoom: number } | null>(null);
   const loadedPlanKeyRef = useRef<string>('');
+
+  // Compute Row 1 preview box width:
+  // Always height === 100% of Row 1, width smoothly bounded between [fitWidth, stageSize.w]
+  const fitWidth = useMemo(() => {
+    if (stageSize.w <= 0 || stageSize.h <= 0) return 0;
+    return Math.min(stageSize.w, Math.round(stageSize.h * videoAspect));
+  }, [stageSize.h, stageSize.w, videoAspect]);
+
+  const previewBoxWidth = useMemo(() => {
+    if (stageSize.w <= 0 || stageSize.h <= 0) return undefined;
+    if (stageSize.w <= fitWidth) return stageSize.w;
+    return Math.round(fitWidth + (stageSize.w - fitWidth) * previewFill);
+  }, [fitWidth, previewFill, stageSize.h, stageSize.w]);
+
+  const flashPinchHud = useCallback(() => {
+    setShowPinchHud(true);
+    if (pinchHudTimerRef.current) clearTimeout(pinchHudTimerRef.current);
+    pinchHudTimerRef.current = setTimeout(() => {
+      setShowPinchHud(false);
+    }, 900);
+  }, []);
+
+  // Measure Row 1 stage reactively on resize / orientation change
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => {
+      setStageSize({ w: el.clientWidth, h: el.clientHeight });
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasEditorPlan, editorPlanQuery.isLoading]);
+
+  // Attach non-passive 2-finger pinch + trackpad wheel zoom on Row 1 preview stage
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+
+    const getBounds = () => {
+      const { w, h } = stageSizeRef.current;
+      const fitW = h > 0 ? Math.min(w, h * videoAspectRef.current) : w;
+      const curW = w > fitW ? fitW + (w - fitW) * previewFillRef.current : w;
+      return { w, fitW, curW };
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const { curW } = getBounds();
+        previewPinchRef.current = { startDist: Math.max(10, Math.hypot(dx, dy)), startWidth: curW };
+        ignoreNextStageTapRef.current = true;
+        flashPinchHud();
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && previewPinchRef.current) {
+        e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        const { w, fitW } = getBounds();
+        if (w <= fitW + 1) return;
+        const ratio = dist / previewPinchRef.current.startDist;
+        const nextW = Math.max(fitW, Math.min(w, previewPinchRef.current.startWidth * ratio));
+        const nextFill = (nextW - fitW) / (w - fitW);
+        setPreviewFill(Math.max(0, Math.min(1, nextFill)));
+        flashPinchHud();
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2 && previewPinchRef.current) {
+        previewPinchRef.current = null;
+        setTimeout(() => {
+          ignoreNextStageTapRef.current = false;
+        }, 250);
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      // Trackpad pinch (ctrlKey) or Shift+wheel zooms the preview in/out
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = -e.deltaY * 0.008;
+      setPreviewFill((prev) => Math.max(0, Math.min(1, prev + delta)));
+      flashPinchHud();
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    el.addEventListener('wheel', onWheel, { passive: false });
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+      el.removeEventListener('wheel', onWheel);
+    };
+  }, [flashPinchHud, hasEditorPlan, editorPlanQuery.isLoading]);
 
   // Compute timeline layout from current clips
   const layout = useMemo(() => {
@@ -355,7 +480,6 @@ export function EditorPage() {
         video.style.opacity = '0.3';
       }
 
-      // Force layout flush so initial CSS states register before animating
       void canvas.offsetWidth;
 
       requestAnimationFrame(() => {
@@ -646,10 +770,10 @@ export function EditorPage() {
   useEffect(() => {
     return () => {
       stopPlayback();
+      if (pinchHudTimerRef.current) clearTimeout(pinchHudTimerRef.current);
     };
   }, [stopPlayback]);
 
-  // Bind seeked / error events on video element
   const proxyUrl = editorConfig?.proxyDriveFileId
     ? `/api/videos/stream/${encodeURIComponent(editorConfig.proxyDriveFileId)}`
     : '';
@@ -667,6 +791,11 @@ export function EditorPage() {
       if (layout.segments.length === 0) return;
       syncVideoToTimelineTime(currentTimelineTime, true);
     }
+  };
+
+  const handleStageClick = () => {
+    if (ignoreNextStageTapRef.current) return;
+    handleTogglePlay();
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -738,7 +867,6 @@ export function EditorPage() {
   const activeTransitionClip =
     activeTransitionIdx !== null ? clips[activeTransitionIdx] || null : null;
 
-  // Compute time ruler ticks
   const rulerTicks = useMemo(() => {
     const stepSec = zoomPxPerSec >= 100 ? 1 : zoomPxPerSec >= 55 ? 2 : 5;
     const ticks: number[] = [];
@@ -750,7 +878,7 @@ export function EditorPage() {
 
   const totalTrackPx = useMemo(() => {
     const sumClips = layout.segments.reduce(
-      (acc, seg) => acc + Math.max(64, Math.round(seg.dur * zoomPxPerSec)) + 44,
+      (acc, seg) => acc + Math.max(60, Math.round(seg.dur * zoomPxPerSec)) + 42,
       0
     );
     return Math.max(sumClips, Math.ceil(layout.totalDuration * zoomPxPerSec), 320);
@@ -758,26 +886,25 @@ export function EditorPage() {
 
   if (loadingCatalog && !activeProduct) {
     return (
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10">
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-8 text-center text-sm text-zinc-400">
-          Loading timeline editor...
-        </div>
+      <div className="flex-1 flex items-center justify-center p-6 text-xs text-zinc-400">
+        Loading timeline editor...
       </div>
     );
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 space-y-4">
-      {/* Top Studio Bar: Back to Board + Product Combobox + Video Picker + Save */}
-      <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/75 p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
+    <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden bg-zinc-950">
+      {/* Compact Single-Row Studio Bar (Product, Video, Undo/Redo, Save) */}
+      <div className="shrink-0 h-11 px-2 sm:px-3 border-b border-zinc-800/90 bg-zinc-950 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <Link
             to="/"
             search={{ product: activeProduct?.slug, tab: 'captions' }}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-zinc-800 bg-zinc-950 hover:bg-zinc-800 text-xs font-medium text-zinc-300 hover:text-zinc-100 transition-colors shrink-0"
+            title="Back to Board"
+            className="inline-flex items-center justify-center h-8 w-8 sm:w-auto sm:px-2.5 gap-1 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-xs font-medium text-zinc-300 hover:text-zinc-100 transition-colors shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Board</span>
+            <span className="hidden md:inline">Board</span>
           </Link>
 
           <ProductCombobox
@@ -793,41 +920,23 @@ export function EditorPage() {
             <select
               value={activePost.id}
               onChange={(e) => handleSelectVideo(e.target.value)}
-              className="h-9 rounded-xl border border-zinc-700/90 bg-zinc-950 px-2.5 text-xs font-medium text-zinc-100 focus:outline-none focus:border-amber-400 max-w-[240px]"
+              className="h-8 rounded-lg border border-zinc-700/90 bg-zinc-900 px-2 text-[11px] font-medium text-zinc-100 focus:outline-none focus:border-amber-400 max-w-[130px] sm:max-w-[210px] truncate"
             >
               {availablePosts.map((p) => (
                 <option key={p.id} value={p.id}>
-                  #{p.index} · {p.displayName} ({p.videoFilename.replace('.mp4', '')})
+                  #{p.index} · {p.displayName}
                 </option>
               ))}
             </select>
           )}
-
-          {activePost && (
-            <span
-              className={cn(
-                'px-2.5 py-1 rounded-full text-[11px] font-semibold border',
-                isDirty
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                  : activePost.editorDirty
-                  ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
-                  : 'bg-zinc-800 text-zinc-400 border-zinc-700'
-              )}
-            >
-              {isDirty
-                ? 'Unsaved edits'
-                : activePost.editorDirty
-                ? 'Saved · Needs Re-render'
-                : 'Original Plan'}
-            </span>
-          )}
         </div>
 
         {hasEditorPlan && activePost && (
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <Button
-              variant="outline"
+              variant="ghost"
               size="icon"
+              className="h-8 w-7 sm:w-8"
               title="Undo"
               disabled={history.length === 0}
               onClick={undo}
@@ -835,21 +944,29 @@ export function EditorPage() {
               <Undo2 className="w-3.5 h-3.5" />
             </Button>
             <Button
-              variant="outline"
+              variant="ghost"
               size="icon"
+              className="h-8 w-7 sm:w-8"
               title="Redo"
               disabled={future.length === 0}
               onClick={redo}
             >
               <Redo2 className="w-3.5 h-3.5" />
             </Button>
-            <Button variant="outline" size="sm" onClick={handleReset}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="hidden sm:inline-flex h-8 w-8"
+              title="Reset to Original Plan"
+              onClick={handleReset}
+            >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Reset</span>
             </Button>
             <Button
-              variant="secondary"
-              size="sm"
+              variant="ghost"
+              size="icon"
+              className="hidden md:inline-flex h-8 w-8"
+              title="Copy Re-render Prompt"
               onClick={async () => {
                 if (!activeProduct || !activePost) return;
                 const ok = await copyToClipboard(
@@ -859,86 +976,100 @@ export function EditorPage() {
               }}
             >
               <Copy className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Re-render Prompt</span>
             </Button>
             <Button
               variant="primary"
-              size="sm"
+              size="xs"
+              className="h-8 px-2.5 sm:px-3"
               disabled={saving || clips.length === 0}
               onClick={handleSave}
             >
               <Save className="w-3.5 h-3.5" />
-              <span>{saving ? 'Saving...' : isDirty ? 'Save Changes' : 'Save'}</span>
+              <span>{saving ? 'Saving' : isDirty ? 'Save*' : 'Save'}</span>
             </Button>
           </div>
         )}
       </div>
 
-      {/* Empty State if selected product doesn't have an editor proxy yet */}
+      {/* Empty State if product has no timeline proxy yet */}
       {!hasEditorPlan ? (
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-8 text-center space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-zinc-800/80 border border-zinc-700 mx-auto flex items-center justify-center text-amber-400">
-            <Clapperboard className="w-6 h-6" />
-          </div>
-          <div className="space-y-1 max-w-md mx-auto">
-            <h2 className="text-base font-semibold text-zinc-100">
-              Timeline proxy not generated for {activeProduct?.name || 'this product'} yet
-            </h2>
-            <p className="text-xs text-zinc-400">
-              Pick a product marked <span className="text-amber-300 font-semibold">Editor</span> in
-              the dropdown above, or copy a prompt to generate the lightweight 360p timeline proxy
-              for this product.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            {products
-              .filter((p) => editorSlugs.has(p.slug))
-              .map((p) => (
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-zinc-800/80 border border-zinc-700 mx-auto flex items-center justify-center text-amber-400">
+              <Clapperboard className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-zinc-100">
+                Timeline proxy not generated for {activeProduct?.name || 'this product'} yet
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Pick a product marked <span className="text-amber-300 font-semibold">Editor</span>{' '}
+                above, or copy a prompt to generate the timeline proxy for this product.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {products
+                .filter((p) => editorSlugs.has(p.slug))
+                .map((p) => (
+                  <Button
+                    key={p.slug}
+                    variant="primary"
+                    size="sm"
+                    onClick={() => handleSelectProduct(p.slug)}
+                  >
+                    <Clapperboard className="w-3.5 h-3.5" />
+                    <span>Open {p.name}</span>
+                  </Button>
+                ))}
+              {activeProduct && (
                 <Button
-                  key={p.slug}
-                  variant="primary"
+                  variant="outline"
                   size="sm"
-                  onClick={() => handleSelectProduct(p.slug)}
+                  onClick={async () => {
+                    const ok = await copyToClipboard(
+                      `Generate the 360p timeline editor proxy and clip thumbnails for ${activeProduct.name} and add it to Creator Studio Board.`
+                    );
+                    toast.success(ok ? 'Copied proxy request prompt' : 'Select text to copy');
+                  }}
                 >
-                  <Clapperboard className="w-3.5 h-3.5" />
-                  <span>Open {p.name}</span>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Copy Proxy Prompt</span>
                 </Button>
-              ))}
-            {activeProduct && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={async () => {
-                  const ok = await copyToClipboard(
-                    `Generate the 360p timeline editor proxy and clip thumbnails for ${activeProduct.name} and add it to Creator Studio Board.`
-                  );
-                  toast.success(ok ? 'Copied proxy request prompt' : 'Select text to copy');
-                }}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Copy Proxy Setup Prompt</span>
-              </Button>
-            )}
+              )}
+            </div>
           </div>
         </div>
       ) : editorPlanQuery.isLoading ? (
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-10 text-center text-xs text-zinc-400">
+        <div className="flex-1 flex items-center justify-center p-6 text-xs text-zinc-400">
           Loading clip timeline &amp; proxy stream...
         </div>
       ) : (
-        <div className="space-y-4">
-          {/* 9:16 Video Preview Stage with Dual-Layer Canvas Transitions */}
-          <div className="rounded-2xl border border-zinc-800/90 bg-zinc-950 overflow-hidden max-w-sm mx-auto shadow-2xl">
+        <>
+          {/* ================= ROW 1: FULL-BLEED PLAYBACK PREVIEW (flex-1, zero spacing, pinch to zoom out to Row 1 height centered) ================= */}
+          <div
+            ref={stageRef}
+            onClick={handleStageClick}
+            className="flex-1 min-h-0 w-full relative bg-black flex items-center justify-center overflow-hidden cursor-pointer select-none touch-none"
+          >
+            {/* Centered resizable video frame: height ALWAYS 100% of Row 1, width smoothly interpolates from full Row 1 (cover) down to fitWidth (centered with left/right space) */}
             <div
-              onClick={handleTogglePlay}
-              style={{ aspectRatio: '9 / 16', maxHeight: '50dvh' }}
-              className="relative bg-black flex items-center justify-center overflow-hidden cursor-pointer select-none"
+              style={{
+                width: previewBoxWidth ? `${previewBoxWidth}px` : '100%',
+                height: '100%',
+              }}
+              className="relative h-full overflow-hidden bg-black"
             >
               <video
                 ref={videoRef}
                 src={proxyUrl}
                 playsInline
                 preload="auto"
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  if (v.videoWidth > 0 && v.videoHeight > 0) {
+                    setVideoAspect(v.videoWidth / v.videoHeight);
+                  }
+                }}
                 onSeeked={finishPendingSeek}
                 onError={() => {
                   clearSeekFallback();
@@ -946,97 +1077,124 @@ export function EditorPage() {
                   pendingTransitionRef.current = null;
                   hideTransitionCanvas();
                 }}
-                className="w-full h-full object-contain"
+                className="w-full h-full object-cover"
               />
               <canvas
                 ref={canvasRef}
-                className="hidden pointer-events-none absolute inset-0 w-full h-full object-contain z-10"
+                className="hidden pointer-events-none absolute inset-0 w-full h-full object-cover z-10"
               />
               <span
                 ref={trBadgeRef}
                 className="hidden pointer-events-none absolute top-2.5 left-2.5 z-20 px-2.5 py-0.5 rounded-full bg-black/75 border border-amber-400/50 text-[10px] font-semibold text-amber-300 backdrop-blur-sm"
               />
-              <div
-                className={cn(
-                  'pointer-events-none absolute inset-0 z-20 flex items-center justify-center transition-opacity duration-150',
-                  isPlaying ? 'opacity-0' : 'opacity-100'
-                )}
-              >
-                <div className="w-12 h-12 rounded-full bg-black/55 border border-white/25 backdrop-blur-sm flex items-center justify-center text-white shadow-lg">
-                  <Play className="w-5 h-5 fill-white ml-0.5" />
-                </div>
-              </div>
             </div>
 
-            {/* Playback Controls Strictly BELOW Preview */}
-            <div className="px-3 py-2.5 border-t border-zinc-800 bg-zinc-900/90">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-label="Previous clip"
-                    onClick={() => seekToClip(Math.max(0, selectedClipIdx - 1), isPlaying)}
-                    className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center transition-colors"
-                  >
-                    <SkipBack className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={isPlaying ? 'Pause' : 'Play'}
-                    onClick={handleTogglePlay}
-                    className="w-9 h-7 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 flex items-center justify-center transition-colors"
-                  >
-                    {isPlaying ? (
-                      <Pause className="w-3.5 h-3.5 fill-zinc-950" />
-                    ) : (
-                      <Play className="w-3.5 h-3.5 fill-zinc-950 ml-0.5" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Next clip"
-                    onClick={() =>
-                      seekToClip(Math.min(clips.length - 1, selectedClipIdx + 1), isPlaying)
-                    }
-                    className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center transition-colors"
-                  >
-                    <SkipForward className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+            {/* Subtle Pinch Zoom HUD indicator */}
+            {showPinchHud && (
+              <div className="pointer-events-none absolute top-2.5 right-2.5 z-30 px-2.5 py-1 rounded-full bg-black/75 border border-zinc-700 text-[10px] font-mono text-zinc-200 backdrop-blur-sm">
+                {previewFill >= 0.98
+                  ? 'Fill (Cover)'
+                  : previewFill <= 0.02
+                  ? 'Fit (Centered)'
+                  : `${Math.round(previewFill * 100)}% Fill`}
+              </div>
+            )}
 
-                <span className="text-[11px] font-mono tabular-nums text-zinc-300 truncate">
-                  {selectedClip
-                    ? `Clip ${selectedClipIdx + 1}/${clips.length} · ${fmtSec(
-                        currentTimelineTime
-                      )} / ${fmtSec(layout.totalDuration)} · ${selectedClip.speed}x`
-                    : '0:00.0'}
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() => setIsMuted(!isMuted)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-200 shrink-0 transition-colors"
-                >
-                  {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                </button>
+            {/* Subtle Play badge shown ONLY while paused */}
+            <div
+              className={cn(
+                'pointer-events-none absolute inset-0 z-20 flex items-center justify-center transition-opacity duration-150',
+                isPlaying ? 'opacity-0' : 'opacity-100'
+              )}
+            >
+              <div className="w-14 h-14 rounded-full bg-black/50 border border-white/25 backdrop-blur-sm flex items-center justify-center text-white shadow-xl">
+                <Play className="w-6 h-6 fill-white ml-0.5" />
               </div>
             </div>
           </div>
 
-          {/* Zoomable Timeline Card */}
-          <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/70 p-3.5 space-y-3 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs text-zinc-200 font-semibold flex items-center gap-1.5">
-                <span>Timeline</span>
-                <span className="text-zinc-500 font-normal hidden sm:inline">
-                  · Drag clips to reorder or tap between clips for transitions
+          {/* ================= ROW 2: FIXED-HEIGHT TIMELINE DOCK (shrink-0, zero vertical page scroll) ================= */}
+          <div className="shrink-0 border-t border-zinc-800/90 bg-zinc-950 flex flex-col">
+            {/* Strip 1: Playback Transport + Fit/Fill Preview Toggle + Timeline Zoom */}
+            <div className="h-10 px-2.5 sm:px-4 border-b border-zinc-800/80 bg-zinc-900/85 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <button
+                  type="button"
+                  aria-label="Previous clip"
+                  onClick={() => seekToClip(Math.max(0, selectedClipIdx - 1), isPlaying)}
+                  className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center shrink-0 transition-colors"
+                >
+                  <SkipBack className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={isPlaying ? 'Pause' : 'Play'}
+                  onClick={handleTogglePlay}
+                  className="w-9 h-7 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 flex items-center justify-center shrink-0 transition-colors"
+                >
+                  {isPlaying ? (
+                    <Pause className="w-3.5 h-3.5 fill-zinc-950" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5 fill-zinc-950 ml-0.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next clip"
+                  onClick={() =>
+                    seekToClip(Math.min(clips.length - 1, selectedClipIdx + 1), isPlaying)
+                  }
+                  className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center shrink-0 transition-colors"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                </button>
+
+                <span className="text-[11px] font-mono tabular-nums text-zinc-300 truncate pl-1">
+                  {fmtSec(currentTimelineTime)} / {fmtSec(layout.totalDuration)}
+                  <span className="hidden sm:inline text-zinc-500">
+                    {' '}
+                    · Clip {selectedClipIdx + 1}/{clips.length}
+                  </span>
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5 text-xs">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  aria-label="Zoom out"
+                  title={previewFill > 0.5 ? 'Zoom out preview to Fit (Centered)' : 'Fill preview row (Cover)'}
+                  onClick={() => {
+                    setPreviewFill((prev) => (prev > 0.5 ? 0 : 1));
+                    flashPinchHud();
+                  }}
+                  className="inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] font-medium text-zinc-200 transition-colors"
+                >
+                  {previewFill > 0.5 ? (
+                    <>
+                      <Minimize2 className="w-3 h-3" />
+                      <span className="hidden xs:inline sm:inline">Fit</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="w-3 h-3" />
+                      <span className="hidden xs:inline sm:inline">Fill</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  aria-label={isMuted ? 'Unmute' : 'Mute'}
+                  onClick={() => setIsMuted(!isMuted)}
+                  className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center transition-colors"
+                >
+                  {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                </button>
+
+                <div className="h-4 w-px bg-zinc-800 mx-0.5 hidden sm:block" />
+
+                <button
+                  type="button"
+                  aria-label="Zoom out timeline"
                   onClick={() => setZoomPxPerSec(zoomPxPerSec - 16)}
                   className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center"
                 >
@@ -1048,46 +1206,45 @@ export function EditorPage() {
                   max={160}
                   value={zoomPxPerSec}
                   onChange={(e) => setZoomPxPerSec(Number(e.target.value))}
-                  className="w-24 sm:w-32 accent-amber-400 cursor-pointer"
+                  className="hidden sm:block w-20 md:w-28 accent-amber-400 cursor-pointer"
                 />
                 <button
                   type="button"
-                  aria-label="Zoom in"
+                  aria-label="Zoom in timeline"
                   onClick={() => setZoomPxPerSec(zoomPxPerSec + 16)}
                   className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
-                <span className="text-[11px] font-mono text-zinc-400 w-10 text-right tabular-nums">
-                  {Math.round((zoomPxPerSec / 58) * 100)}%
-                </span>
               </div>
             </div>
 
-            {/* Scrollable Ruler + Playhead + dnd-kit Sortable Clips & Between-Clip Transitions */}
+            {/* Strip 2: Horizontal Scrollable Ruler + Playhead + dnd-kit Clips & Transitions */}
             <div
-              className="relative overflow-x-auto pb-2 pt-1 studio-scrollbar"
+              className="relative overflow-x-auto overflow-y-hidden px-2.5 sm:px-4 py-2 studio-scrollbar"
               onTouchStart={(e) => {
                 if (e.touches.length === 2) {
                   const dx = e.touches[0].clientX - e.touches[1].clientX;
                   const dy = e.touches[0].clientY - e.touches[1].clientY;
-                  pinchStartRef.current = { dist: Math.hypot(dx, dy), zoom: zoomPxPerSec };
+                  timelinePinchRef.current = { dist: Math.hypot(dx, dy), zoom: zoomPxPerSec };
                 }
               }}
               onTouchMove={(e) => {
-                if (e.touches.length === 2 && pinchStartRef.current) {
+                if (e.touches.length === 2 && timelinePinchRef.current) {
                   const dx = e.touches[0].clientX - e.touches[1].clientX;
                   const dy = e.touches[0].clientY - e.touches[1].clientY;
                   const dist = Math.hypot(dx, dy);
-                  setZoomPxPerSec(pinchStartRef.current.zoom * (dist / pinchStartRef.current.dist));
+                  setZoomPxPerSec(
+                    timelinePinchRef.current.zoom * (dist / timelinePinchRef.current.dist)
+                  );
                 }
               }}
               onTouchEnd={() => {
-                pinchStartRef.current = null;
+                timelinePinchRef.current = null;
               }}
             >
               <div className="relative min-w-max">
-                {/* Clickable Time Ruler */}
+                {/* Time Ruler */}
                 <div
                   style={{ width: `${totalTrackPx}px` }}
                   onClick={(e) => {
@@ -1097,7 +1254,7 @@ export function EditorPage() {
                       layout.totalDuration > 0 ? (x / rect.width) * layout.totalDuration : 0;
                     syncVideoToTimelineTime(targetSec, false);
                   }}
-                  className="relative h-5 border-b border-zinc-800 mb-2 cursor-pointer"
+                  className="relative h-4 border-b border-zinc-800 mb-1.5 cursor-pointer"
                 >
                   {rulerTicks.map((t) => {
                     const ratio = layout.totalDuration > 0 ? t / layout.totalDuration : 0;
@@ -1105,7 +1262,7 @@ export function EditorPage() {
                       <span
                         key={t}
                         style={{ left: `${Math.round(ratio * totalTrackPx)}px` }}
-                        className="absolute top-0 text-[10px] font-mono text-zinc-500 border-l border-zinc-700 pl-1 select-none"
+                        className="absolute top-0 text-[9px] font-mono text-zinc-500 border-l border-zinc-700 pl-1 select-none leading-none"
                       >
                         {t}s
                       </span>
@@ -1132,9 +1289,9 @@ export function EditorPage() {
                     items={clips.map((c) => c.id)}
                     strategy={horizontalListSortingStrategy}
                   >
-                    <div ref={trackRef} className="flex items-center gap-1.5 py-1">
+                    <div ref={trackRef} className="flex items-center gap-1.5 py-0.5">
                       {layout.segments.map((seg, idx) => {
-                        const widthPx = Math.max(64, Math.round(seg.dur * zoomPxPerSec));
+                        const widthPx = Math.max(60, Math.round(seg.dur * zoomPxPerSec));
                         const trMeta = getTransitionMeta(seg.clip.transitionAfter);
 
                         return (
@@ -1160,7 +1317,7 @@ export function EditorPage() {
                                   );
                                 }}
                                 className={cn(
-                                  'shrink-0 h-11 min-w-[38px] px-1.5 rounded-lg border flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition-transform hover:scale-105',
+                                  'shrink-0 h-10 min-w-[36px] px-1.5 rounded-lg border flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition-transform hover:scale-105',
                                   trMeta.badgeClass,
                                   activeTransitionIdx === idx && 'ring-2 ring-white'
                                 )}
@@ -1178,37 +1335,29 @@ export function EditorPage() {
               </div>
             </div>
 
-            {/* Transition Picker Panel */}
-            {activeTransitionIdx !== null && activeTransitionClip && (
-              <div className="rounded-xl border border-amber-400/40 bg-zinc-950 p-3 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
-                    <Wand2 className="w-3.5 h-3.5 text-amber-400" />
+            {/* Strip 3: Fixed-Height Contextual Bottom Bar (Swaps cleanly between Transition Picker & Clip Tools — ZERO height jump!) */}
+            <div className="h-12 px-2.5 sm:px-4 border-t border-zinc-800/80 bg-zinc-900/75 flex items-center overflow-x-auto no-scrollbar">
+              {activeTransitionIdx !== null && activeTransitionClip ? (
+                <div className="flex items-center gap-1.5 min-w-max">
+                  <span className="text-[11px] font-semibold text-amber-300 flex items-center gap-1 pr-1 shrink-0">
+                    <Wand2 className="w-3.5 h-3.5" />
                     <span>
-                      Transition: Clip #{activeTransitionIdx + 1} → Clip #{activeTransitionIdx + 2}
+                      #{activeTransitionIdx + 1}→#{activeTransitionIdx + 2}
                     </span>
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      className="border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200"
-                      onClick={() => previewTransitionAtBoundary(activeTransitionIdx)}
-                    >
-                      <Play className="w-3 h-3 fill-amber-200" />
-                      <span>Preview</span>
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      onClick={() => setActiveTransitionIdx(null)}
-                    >
-                      Done
-                    </Button>
-                  </div>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    className="border-amber-400/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 shrink-0"
+                    onClick={() => previewTransitionAtBoundary(activeTransitionIdx)}
+                  >
+                    <Play className="w-3 h-3 fill-amber-200" />
+                    <span>Preview</span>
+                  </Button>
+
+                  <div className="h-4 w-px bg-zinc-800 mx-0.5" />
+
                   {TRANSITIONS.map((tr) => {
                     const isSelected = activeTransitionClip.transitionAfter === tr.key;
                     return (
@@ -1220,48 +1369,50 @@ export function EditorPage() {
                           setTimeout(() => previewTransitionAtBoundary(activeTransitionIdx), 0);
                         }}
                         className={cn(
-                          'px-3 py-1.5 rounded-lg text-xs transition-colors',
+                          'h-7 px-2.5 rounded-lg text-[11px] shrink-0 transition-colors',
                           isSelected
                             ? 'font-semibold bg-amber-400 text-zinc-950'
-                            : 'font-medium border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200'
+                            : 'font-medium border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-zinc-200'
                         )}
                       >
                         {tr.label}
                       </button>
                     );
                   })}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const chosen = activeTransitionClip.transitionAfter;
+                      applyTransitionToAll(chosen);
+                      toast.success(`Applied ${getTransitionMeta(chosen).label} to all`);
+                    }}
+                    className="h-7 px-2.5 rounded-lg text-[11px] font-medium text-amber-300 hover:bg-amber-400/10 shrink-0 transition-colors"
+                  >
+                    Apply All
+                  </button>
+
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    className="shrink-0"
+                    onClick={() => setActiveTransitionIdx(null)}
+                  >
+                    Done
+                  </Button>
                 </div>
+              ) : selectedClip ? (
+                <div className="flex items-center gap-2 min-w-max">
+                  <span className="text-[11px] font-semibold text-zinc-200 shrink-0">
+                    Clip #{selectedClipIdx + 1}
+                  </span>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    const chosen = activeTransitionClip.transitionAfter;
-                    applyTransitionToAll(chosen);
-                    toast.success(`Applied ${getTransitionMeta(chosen).label} to all transitions`);
-                  }}
-                  className="text-[11px] text-amber-300 hover:text-amber-200 underline"
-                >
-                  Apply &ldquo;{getTransitionMeta(activeTransitionClip.transitionAfter).label}&rdquo;
-                  to all clip transitions
-                </button>
-              </div>
-            )}
-
-            {/* Selected Clip Inspector */}
-            {selectedClip && (
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950/85 p-3 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0 text-xs">
-                    <span className="font-semibold text-zinc-100">
-                      Clip #{selectedClipIdx + 1}
-                    </span>{' '}
-                    <span className="text-zinc-400">· {selectedClip.label}</span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-center gap-1 shrink-0">
                     <Button
                       variant="secondary"
                       size="xs"
+                      className="px-2"
+                      title="Move Left"
                       disabled={selectedClipIdx === 0}
                       onClick={() => {
                         const next = moveClip(selectedClipIdx, selectedClipIdx - 1);
@@ -1269,84 +1420,62 @@ export function EditorPage() {
                       }}
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
-                      <span>Move Left</span>
+                      <span className="hidden sm:inline">Left</span>
                     </Button>
                     <Button
                       variant="secondary"
                       size="xs"
+                      className="px-2"
+                      title="Move Right"
                       disabled={selectedClipIdx === clips.length - 1}
                       onClick={() => {
                         const next = moveClip(selectedClipIdx, selectedClipIdx + 1);
                         if (next !== null) setTimeout(() => seekToClip(next, false), 0);
                       }}
                     >
-                      <span>Move Right</span>
+                      <span className="hidden sm:inline">Right</span>
                       <ChevronRight className="w-3.5 h-3.5" />
                     </Button>
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      onClick={() => {
-                        duplicateClip(selectedClipIdx);
-                      }}
-                    >
-                      <CopyPlus className="w-3.5 h-3.5" />
-                      <span>Duplicate</span>
-                    </Button>
-                    <Button
-                      variant="danger"
-                      size="xs"
-                      disabled={clips.length <= 1}
-                      onClick={() => {
-                        const next = deleteClip(selectedClipIdx);
-                        if (next !== null) setTimeout(() => seekToClip(next, false), 0);
-                      }}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Delete</span>
-                    </Button>
-                  </div>
-                </div>
-
-                {/* Trim In / Out + Speed Pills */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-800/80 text-xs">
-                  <div className="flex flex-wrap items-center gap-3">
-                    {(['start', 'end'] as const).map((field) => (
-                      <div key={field} className="flex items-center gap-1">
-                        <span className="text-zinc-400 text-[11px] mr-0.5">
-                          {field === 'start' ? 'In:' : 'Out:'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (nudgeClipTime(selectedClipIdx, field, -0.1)) {
-                              setTimeout(() => seekToClip(selectedClipIdx, false), 0);
-                            }
-                          }}
-                          className="w-6 h-6 rounded-md bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="px-1.5 font-mono tabular-nums text-zinc-100">
-                          {selectedClip[field].toFixed(2)}s
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (nudgeClipTime(selectedClipIdx, field, 0.1)) {
-                              setTimeout(() => seekToClip(selectedClipIdx, false), 0);
-                            }
-                          }}
-                          className="w-6 h-6 rounded-md bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
-                    ))}
                   </div>
 
-                  <div className="flex items-center gap-1 flex-wrap">
-                    <span className="text-zinc-400 text-[11px] mr-1">Speed:</span>
+                  <div className="h-4 w-px bg-zinc-800" />
+
+                  {/* Trim In / Out */}
+                  {(['start', 'end'] as const).map((field) => (
+                    <div key={field} className="flex items-center gap-1 shrink-0 text-[11px]">
+                      <span className="text-zinc-400">{field === 'start' ? 'In' : 'Out'}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (nudgeClipTime(selectedClipIdx, field, -0.1)) {
+                            setTimeout(() => seekToClip(selectedClipIdx, false), 0);
+                          }
+                        }}
+                        className="w-6 h-6 rounded bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="font-mono tabular-nums text-zinc-100 w-10 text-center">
+                        {selectedClip[field].toFixed(1)}s
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (nudgeClipTime(selectedClipIdx, field, 0.1)) {
+                            setTimeout(() => seekToClip(selectedClipIdx, false), 0);
+                          }
+                        }}
+                        className="w-6 h-6 rounded bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+
+                  <div className="h-4 w-px bg-zinc-800" />
+
+                  {/* Speed Pills */}
+                  <div className="flex items-center gap-1 shrink-0">
                     {SPEEDS.map((spd) => (
                       <button
                         key={spd}
@@ -1356,7 +1485,7 @@ export function EditorPage() {
                           if (videoRef.current) videoRef.current.playbackRate = spd;
                         }}
                         className={cn(
-                          'px-2 py-0.5 rounded-md font-mono text-[11px] transition-colors',
+                          'px-1.5 py-1 rounded text-[10px] font-mono transition-colors',
                           Math.abs(selectedClip.speed - spd) < 0.02
                             ? 'font-semibold bg-amber-400 text-zinc-950'
                             : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300'
@@ -1366,11 +1495,37 @@ export function EditorPage() {
                       </button>
                     ))}
                   </div>
+
+                  <div className="h-4 w-px bg-zinc-800" />
+
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    className="shrink-0"
+                    onClick={() => duplicateClip(selectedClipIdx)}
+                  >
+                    <CopyPlus className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Dup</span>
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="xs"
+                    className="shrink-0"
+                    disabled={clips.length <= 1}
+                    onClick={() => {
+                      const next = deleteClip(selectedClipIdx);
+                      if (next !== null) setTimeout(() => seekToClip(next, false), 0);
+                    }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </Button>
                 </div>
-              </div>
-            )}
+              ) : (
+                <span className="text-[11px] text-zinc-500">Tap a clip or transition to edit</span>
+              )}
+            </div>
           </div>
-        </div>
+        </>
       )}
     </div>
   );
