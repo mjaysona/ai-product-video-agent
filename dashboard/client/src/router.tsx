@@ -1,0 +1,66 @@
+import React from 'react';
+import {
+  Outlet,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router';
+import { TopNav } from '@/components/TopNav';
+import { TikTokConnectDialog } from '@/components/TikTokConnectDialog';
+import { BoardPage } from '@/pages/BoardPage';
+import { EditorPage } from '@/pages/EditorPage';
+
+export interface BoardSearch {
+  product?: string;
+  tab?: 'captions' | 'thumbnails';
+}
+
+export interface EditorSearch {
+  product?: string;
+  video?: string;
+}
+
+const rootRoute = createRootRoute({
+  component: () => (
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col">
+      <TopNav />
+      <div className="flex-1 pb-10">
+        <Outlet />
+      </div>
+      <TikTokConnectDialog />
+    </div>
+  ),
+});
+
+const boardRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/',
+  validateSearch: (search: Record<string, unknown>): BoardSearch => ({
+    product: typeof search.product === 'string' && search.product ? search.product : undefined,
+    tab: search.tab === 'thumbnails' ? 'thumbnails' : search.tab === 'captions' ? 'captions' : undefined,
+  }),
+  component: BoardPage,
+});
+
+const editorRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/editor',
+  validateSearch: (search: Record<string, unknown>): EditorSearch => ({
+    product: typeof search.product === 'string' && search.product ? search.product : undefined,
+    video: typeof search.video === 'string' && search.video ? search.video : undefined,
+  }),
+  component: EditorPage,
+});
+
+const routeTree = rootRoute.addChildren([boardRoute, editorRoute]);
+
+export const router = createRouter({
+  routeTree,
+  defaultPreload: 'intent',
+});
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: typeof router;
+  }
+}

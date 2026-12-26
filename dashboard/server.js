@@ -694,11 +694,22 @@ app.post('/api/tiktok/upload-draft', async (req, res) => {
   }
 });
 
-app.use(express.static(path.join(__dirname, 'public')));
+const distDir = path.join(__dirname, 'dist');
+const distIndexPath = path.join(distDir, 'index.html');
+const mediaDir = path.join(__dirname, 'public', 'media');
 
-app.get('*', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
+app.use('/media', express.static(mediaDir, { maxAge: '7d' }));
+if (fs.existsSync(distIndexPath)) {
+  app.use(express.static(distDir));
+  app.get('*', (_req, res) => {
+    res.sendFile(distIndexPath);
+  });
+} else {
+  app.use(express.static(path.join(__dirname, 'public')));
+  app.get('*', (_req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  });
+}
 
 const port = Number(process.env.PORT || 8080);
 const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';

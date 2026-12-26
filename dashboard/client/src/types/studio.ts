@@ -1,0 +1,121 @@
+export type TransitionKey = 'cut' | 'fade' | 'slide_left' | 'slide_up' | 'wipe' | 'zoom_dip';
+
+export interface TransitionMeta {
+  key: TransitionKey;
+  label: string;
+  short: string;
+  badgeClass: string;
+}
+
+export interface EditorClip {
+  id: string;
+  start: number;
+  end: number;
+  speed: number;
+  label: string;
+  transitionAfter: TransitionKey;
+  thumbUrl: string;
+}
+
+export interface DraftCutStatus {
+  status: string;
+  publishId?: string;
+  uploadedAt?: string;
+}
+
+export interface PostItem {
+  id: string;
+  index: number;
+  account: string;
+  displayName: string;
+  videoFilename: string;
+  caption: string;
+  hashtags: string;
+  driveFileId?: string;
+  shortDriveFileId?: string;
+  normalDriveFileId?: string;
+  longDriveFileId?: string;
+  posted?: boolean;
+  draftStatus?: string;
+  publishId?: string;
+  draftStatuses?: Record<string, DraftCutStatus>;
+  editorClips?: EditorClip[];
+  editorDirty?: boolean;
+  editorSavedAt?: string;
+}
+
+export interface ThumbnailItem {
+  id: string;
+  index: number;
+  account: string;
+  displayName: string;
+  filename: string;
+  imageUrl: string;
+  downloadUrl: string;
+  used?: boolean;
+}
+
+export interface Product {
+  id?: string;
+  slug: string;
+  _docId: string | null;
+  ownerId?: string;
+  name: string;
+  language?: string;
+  videoFolderId?: string;
+  thumbFolderId?: string;
+  used?: boolean;
+  posts: PostItem[];
+  thumbnails: ThumbnailItem[];
+  updatedAt?: string;
+}
+
+export interface CatalogPreviewResponse {
+  products: Product[];
+  editorSlugs: string[];
+  ownerEmailConfigured: boolean;
+}
+
+export interface EditorPlanEntry {
+  clips: EditorClip[];
+}
+
+export interface EditorPlanConfig {
+  productSlug?: string;
+  proxyDriveFileId: string;
+  proxyDuration?: number;
+  plans: Record<string, EditorPlanEntry>;
+}
+
+export interface TikTokAccountStatus {
+  account: string;
+  displayName: string;
+  connected: boolean;
+  hasRefreshToken: boolean;
+  expiresAt: number;
+  updatedAt: string;
+}
+
+export interface TikTokStatusPayload {
+  ok: boolean;
+  hasClientCredentials: boolean;
+  connectedCount: number;
+  totalAccounts: number;
+  accounts: TikTokAccountStatus[];
+}
+
+export interface DurationCut {
+  key: 'short' | 'normal' | 'long';
+  label: string;
+  fileId: string;
+}
+
+export interface FirebaseAppletConfig {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId: string;
+  firestoreDatabaseId: string;
+}

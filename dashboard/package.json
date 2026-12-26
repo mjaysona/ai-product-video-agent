@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
+    "build:client": "npm --prefix client run build",
     "lint:rules": "npx eslint firestore.rules"
   },
   "dependencies": {
