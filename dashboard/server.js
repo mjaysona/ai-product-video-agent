@@ -16,6 +16,10 @@ const firebaseConfig = JSON.parse(
 const initialCatalog = JSON.parse(
   fs.readFileSync(path.join(__dirname, 'data', 'initial-catalog.json'), 'utf8')
 );
+const editorPlansPath = path.join(__dirname, 'data', 'editor-plans.json');
+const editorPlans = fs.existsSync(editorPlansPath)
+  ? JSON.parse(fs.readFileSync(editorPlansPath, 'utf8'))
+  : {};
 
 const allowedDriveVideoIds = new Set();
 for (const prod of initialCatalog) {
@@ -25,6 +29,9 @@ for (const prod of initialCatalog) {
     if (post.normalDriveFileId) allowedDriveVideoIds.add(post.normalDriveFileId);
     if (post.longDriveFileId) allowedDriveVideoIds.add(post.longDriveFileId);
   }
+}
+for (const cfg of Object.values(editorPlans)) {
+  if (cfg && cfg.proxyDriveFileId) allowedDriveVideoIds.add(cfg.proxyDriveFileId);
 }
 
 const adminApp = getApps().length
@@ -56,8 +63,18 @@ app.get('/firebase-applet-config.json', (_req, res) => {
 app.get('/api/catalog/preview', (_req, res) => {
   res.json({
     products: initialCatalog,
+    editorSlugs: Object.keys(editorPlans),
     ownerEmailConfigured: Boolean(OWNER_EMAIL),
   });
+});
+
+// Editor plans & proxy metadata for a product slug
+app.get('/api/editor/plans/:slug', (req, res) => {
+  const slug = String(req.params.slug || '');
+  if (!/^[a-z0-9_-]+$/.test(slug) || !editorPlans[slug]) {
+    return res.status(404).json({ error: 'Editor plan not found for this product.' });
+  }
+  return res.json(editorPlans[slug]);
 });
 
 // Direct native thumbnail download (Content-Disposition: attachment)

@@ -1,0 +1,2618 @@
+{
+  "brown_leather_sling_bag_01": {
+    "proxyDriveFileId": "19oqlu4KRv_jx8b9gyotyd3xo4pWAmsL9",
+    "sourceDuration": 383.0,
+    "plans": {
+      "v1": {
+        "sourceFilename": "VID_20261225_151116.mp4",
+        "clips": [
+          {
+            "id": "c1",
+            "start": 1.0,
+            "end": 2.5,
+            "speed": 1.5,
+            "label": "Hook 1: Mid-entry bag drop landing on gray desk mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00020.jpg"
+          },
+          {
+            "id": "c2",
+            "start": 231.0,
+            "end": 232.05,
+            "speed": 1.0,
+            "label": "Hook 2: Front-hip crossbody wear hero view",
+            "transitionAfter": "fade",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02315.jpg"
+          },
+          {
+            "id": "c3",
+            "start": 21.45,
+            "end": 23.0,
+            "speed": 1.5,
+            "label": "Mid-entry palm lift into centered front view",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00220.jpg"
+          },
+          {
+            "id": "c4",
+            "start": 31.8,
+            "end": 32.9,
+            "speed": 1.0,
+            "label": "Steady floating 3/4 leather front showcase",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00325.jpg"
+          },
+          {
+            "id": "c5",
+            "start": 41.2,
+            "end": 42.3,
+            "speed": 1.0,
+            "label": "Close-up pebbled brown leather grain and flap",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00420.jpg"
+          },
+          {
+            "id": "c6",
+            "start": 48.2,
+            "end": 49.3,
+            "speed": 1.0,
+            "label": "Clean back leather surface and rear zipper pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00490.jpg"
+          },
+          {
+            "id": "c7",
+            "start": 53.25,
+            "end": 54.4,
+            "speed": 1.0,
+            "label": "Unzipping rear zippered security pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00540.jpg"
+          },
+          {
+            "id": "c8",
+            "start": 55.2,
+            "end": 56.35,
+            "speed": 1.0,
+            "label": "Zipping rear security pocket closed",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00560.jpg"
+          },
+          {
+            "id": "c9",
+            "start": 60.2,
+            "end": 61.35,
+            "speed": 1.0,
+            "label": "Flipping front magnetic snap flap open",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00610.jpg"
+          },
+          {
+            "id": "c10",
+            "start": 72.6,
+            "end": 73.75,
+            "speed": 1.0,
+            "label": "Peeking inside roomy suede-lined front compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00730.jpg"
+          },
+          {
+            "id": "c11",
+            "start": 75.8,
+            "end": 76.95,
+            "speed": 1.0,
+            "label": "Smooth metallic pull on front exterior zipper",
+            "transitionAfter": "fade",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00765.jpg"
+          },
+          {
+            "id": "c12",
+            "start": 113.5,
+            "end": 114.15,
+            "speed": 1.0,
+            "label": "Drop brown leather wallet into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01140.jpg"
+          },
+          {
+            "id": "c13",
+            "start": 118.55,
+            "end": 119.25,
+            "speed": 1.0,
+            "label": "Drop white earbuds case into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01190.jpg"
+          },
+          {
+            "id": "c14",
+            "start": 122.35,
+            "end": 123.3,
+            "speed": 1.0,
+            "label": "Drop blue MagSafe powerbank into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01230.jpg"
+          },
+          {
+            "id": "c15",
+            "start": 198.05,
+            "end": 198.7,
+            "speed": 1.0,
+            "label": "Place glass perfume bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01985.jpg"
+          },
+          {
+            "id": "c16",
+            "start": 201.1,
+            "end": 201.85,
+            "speed": 1.0,
+            "label": "Place white mini bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02015.jpg"
+          },
+          {
+            "id": "c17",
+            "start": 204.65,
+            "end": 205.35,
+            "speed": 1.0,
+            "label": "Place clear mini spray vial into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02050.jpg"
+          },
+          {
+            "id": "c18",
+            "start": 209.15,
+            "end": 209.8,
+            "speed": 1.0,
+            "label": "Place white lip balm tube into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02095.jpg"
+          },
+          {
+            "id": "c19",
+            "start": 210.65,
+            "end": 211.2,
+            "speed": 1.0,
+            "label": "Place silver spray cylinder into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02110.jpg"
+          },
+          {
+            "id": "c20",
+            "start": 211.85,
+            "end": 212.55,
+            "speed": 1.0,
+            "label": "Place yellow-tipped pen into front pocket and settle",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02120.jpg"
+          },
+          {
+            "id": "c21",
+            "start": 221.5,
+            "end": 222.6,
+            "speed": 1.0,
+            "label": "Side shoulder drape wearing brown leather bag",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02220.jpg"
+          },
+          {
+            "id": "c22",
+            "start": 225.0,
+            "end": 226.1,
+            "speed": 1.0,
+            "label": "Turning to show sleek crossbody strap fit",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02255.jpg"
+          },
+          {
+            "id": "c23",
+            "start": 261.4,
+            "end": 262.55,
+            "speed": 1.0,
+            "label": "Flipping flap open while wearing bag",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02620.jpg"
+          },
+          {
+            "id": "c24",
+            "start": 264.0,
+            "end": 265.15,
+            "speed": 1.0,
+            "label": "Pulling glass perfume bottle from worn bag",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02645.jpg"
+          },
+          {
+            "id": "c25",
+            "start": 275.8,
+            "end": 276.95,
+            "speed": 1.0,
+            "label": "Slipping perfume bottle back into front pocket",
+            "transitionAfter": "fade",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02765.jpg"
+          },
+          {
+            "id": "c26",
+            "start": 281.8,
+            "end": 282.9,
+            "speed": 1.0,
+            "label": "Macro brown pebbled leather flap and D-ring",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02825.jpg"
+          },
+          {
+            "id": "c27",
+            "start": 291.5,
+            "end": 292.6,
+            "speed": 1.0,
+            "label": "Structured bottom corner leather piping detail",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02920.jpg"
+          },
+          {
+            "id": "c28",
+            "start": 300.0,
+            "end": 301.1,
+            "speed": 1.0,
+            "label": "Close-up magnetic snap button and metal zipper",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03005.jpg"
+          },
+          {
+            "id": "c29",
+            "start": 317.8,
+            "end": 318.9,
+            "speed": 1.0,
+            "label": "Full tabletop flat front leather silhouette",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03185.jpg"
+          },
+          {
+            "id": "c30",
+            "start": 324.5,
+            "end": 325.6,
+            "speed": 1.0,
+            "label": "Hanging display beside warm desk lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03250.jpg"
+          },
+          {
+            "id": "c31",
+            "start": 334.5,
+            "end": 335.6,
+            "speed": 1.0,
+            "label": "3/4 angled depth profile of sling bag",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03350.jpg"
+          },
+          {
+            "id": "c32",
+            "start": 347.0,
+            "end": 348.1,
+            "speed": 1.0,
+            "label": "Freestanding upright bag on gray desk mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03475.jpg"
+          },
+          {
+            "id": "c33",
+            "start": 361.3,
+            "end": 362.85,
+            "speed": 1.5,
+            "label": "Mid-entry top-handle placement onto desk mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03620.jpg"
+          },
+          {
+            "id": "c34",
+            "start": 377.5,
+            "end": 378.65,
+            "speed": 1.0,
+            "label": "Crisp upright front closing presentation",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03780.jpg"
+          }
+        ]
+      },
+      "v2": {
+        "sourceFilename": "VID_20261225_151116.mp4",
+        "clips": [
+          {
+            "id": "c1",
+            "start": 324.0,
+            "end": 325.8,
+            "speed": 1.0,
+            "label": "Hook 1: Bag hanging calmly beside warm glowing lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03250.jpg"
+          },
+          {
+            "id": "c2",
+            "start": 346.6,
+            "end": 348.5,
+            "speed": 1.0,
+            "label": "Hook 2: Freestanding brown leather bag on desk mat",
+            "transitionAfter": "fade",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03475.jpg"
+          },
+          {
+            "id": "c3",
+            "start": 1.0,
+            "end": 2.7,
+            "speed": 1.5,
+            "label": "Mid-entry drop settling onto desk mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00020.jpg"
+          },
+          {
+            "id": "c4",
+            "start": 22.4,
+            "end": 24.6,
+            "speed": 1.0,
+            "label": "Centered palm-held front view in warm studio light",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00235.jpg"
+          },
+          {
+            "id": "c5",
+            "start": 31.8,
+            "end": 34.4,
+            "speed": 1.0,
+            "label": "Floating front presentation beside warm lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00330.jpg"
+          },
+          {
+            "id": "c6",
+            "start": 41.0,
+            "end": 43.4,
+            "speed": 1.0,
+            "label": "Warm light gliding across pebbled brown leather",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00420.jpg"
+          },
+          {
+            "id": "c7",
+            "start": 47.8,
+            "end": 50.0,
+            "speed": 1.0,
+            "label": "Smooth back leather panel and discreet zipper pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00490.jpg"
+          },
+          {
+            "id": "c8",
+            "start": 53.2,
+            "end": 55.8,
+            "speed": 1.0,
+            "label": "Zipping rear leather pocket smoothly",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00545.jpg"
+          },
+          {
+            "id": "c9",
+            "start": 59.8,
+            "end": 61.6,
+            "speed": 1.0,
+            "label": "Magnetic flap lifting open cleanly",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00605.jpg"
+          },
+          {
+            "id": "c10",
+            "start": 72.6,
+            "end": 74.3,
+            "speed": 1.0,
+            "label": "Interior suede-lined compartment reveal",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00735.jpg"
+          },
+          {
+            "id": "c11",
+            "start": 75.6,
+            "end": 78.1,
+            "speed": 1.0,
+            "label": "Gliding front exterior metal zipper open",
+            "transitionAfter": "fade",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00770.jpg"
+          },
+          {
+            "id": "c12",
+            "start": 113.5,
+            "end": 114.15,
+            "speed": 1.0,
+            "label": "Drop brown leather wallet into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01140.jpg"
+          },
+          {
+            "id": "c13",
+            "start": 118.55,
+            "end": 119.25,
+            "speed": 1.0,
+            "label": "Drop white earbuds case into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01190.jpg"
+          },
+          {
+            "id": "c14",
+            "start": 122.35,
+            "end": 123.3,
+            "speed": 1.0,
+            "label": "Drop blue MagSafe powerbank into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01230.jpg"
+          },
+          {
+            "id": "c15",
+            "start": 198.05,
+            "end": 198.7,
+            "speed": 1.0,
+            "label": "Place glass perfume bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01985.jpg"
+          },
+          {
+            "id": "c16",
+            "start": 201.1,
+            "end": 201.85,
+            "speed": 1.0,
+            "label": "Place white mini bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02015.jpg"
+          },
+          {
+            "id": "c17",
+            "start": 204.65,
+            "end": 205.35,
+            "speed": 1.0,
+            "label": "Place clear mini spray vial into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02050.jpg"
+          },
+          {
+            "id": "c18",
+            "start": 209.15,
+            "end": 209.8,
+            "speed": 1.0,
+            "label": "Place white lip balm tube into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02095.jpg"
+          },
+          {
+            "id": "c19",
+            "start": 210.65,
+            "end": 211.2,
+            "speed": 1.0,
+            "label": "Place silver spray cylinder into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02110.jpg"
+          },
+          {
+            "id": "c20",
+            "start": 211.85,
+            "end": 212.55,
+            "speed": 1.0,
+            "label": "Place yellow-tipped pen into front pocket and settle",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02120.jpg"
+          },
+          {
+            "id": "c21",
+            "start": 221.2,
+            "end": 223.8,
+            "speed": 1.0,
+            "label": "Relaxed side shoulder drape wearing sling bag",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02225.jpg"
+          },
+          {
+            "id": "c22",
+            "start": 224.8,
+            "end": 227.3,
+            "speed": 1.0,
+            "label": "Natural turn showing back-to-side strap fit",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02260.jpg"
+          },
+          {
+            "id": "c23",
+            "start": 230.8,
+            "end": 233.6,
+            "speed": 1.0,
+            "label": "Front-hip crossbody fit presentation",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02320.jpg"
+          },
+          {
+            "id": "c24",
+            "start": 261.4,
+            "end": 263.8,
+            "speed": 1.0,
+            "label": "Opening front magnetic flap while wearing bag",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02625.jpg"
+          },
+          {
+            "id": "c25",
+            "start": 264.0,
+            "end": 265.4,
+            "speed": 1.0,
+            "label": "Reaching out with glass perfume bottle",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02645.jpg"
+          },
+          {
+            "id": "c26",
+            "start": 275.5,
+            "end": 277.3,
+            "speed": 1.0,
+            "label": "Tucking perfume bottle neatly back inside",
+            "transitionAfter": "fade",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02765.jpg"
+          },
+          {
+            "id": "c27",
+            "start": 281.5,
+            "end": 284.0,
+            "speed": 1.0,
+            "label": "Close-up flap stitching and gunmetal D-ring",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02830.jpg"
+          },
+          {
+            "id": "c28",
+            "start": 290.8,
+            "end": 293.2,
+            "speed": 1.0,
+            "label": "Structured rounded leather base corners",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02920.jpg"
+          },
+          {
+            "id": "c29",
+            "start": 299.6,
+            "end": 302.1,
+            "speed": 1.0,
+            "label": "Macro magnetic snap fastener and zipper teeth",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03010.jpg"
+          },
+          {
+            "id": "c30",
+            "start": 317.4,
+            "end": 320.2,
+            "speed": 1.0,
+            "label": "Clean tabletop full front symmetry",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03190.jpg"
+          },
+          {
+            "id": "c31",
+            "start": 334.0,
+            "end": 336.5,
+            "speed": 1.0,
+            "label": "3/4 angled gusset profile showing compact depth",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03350.jpg"
+          },
+          {
+            "id": "c32",
+            "start": 351.2,
+            "end": 353.0,
+            "speed": 1.0,
+            "label": "Handheld proud front showcase",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03520.jpg"
+          },
+          {
+            "id": "c33",
+            "start": 361.3,
+            "end": 363.2,
+            "speed": 1.5,
+            "label": "Mid-entry top-handle placement upright on desk",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03620.jpg"
+          },
+          {
+            "id": "c34",
+            "start": 376.8,
+            "end": 379.6,
+            "speed": 1.0,
+            "label": "Calm final upright hero showcase on desk mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03780.jpg"
+          }
+        ]
+      },
+      "v3": {
+        "sourceFilename": "VID_20261225_151116.mp4",
+        "clips": [
+          {
+            "id": "c1",
+            "start": 299.6,
+            "end": 301.4,
+            "speed": 1.0,
+            "label": "Hook 1: Macro magnetic snap button, zipper, and D-ring",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03005.jpg"
+          },
+          {
+            "id": "c2",
+            "start": 59.8,
+            "end": 61.5,
+            "speed": 1.0,
+            "label": "Hook 2: Crisp magnetic flap flip revealing pockets",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00605.jpg"
+          },
+          {
+            "id": "c3",
+            "start": 1.0,
+            "end": 2.7,
+            "speed": 1.5,
+            "label": "Mid-entry bag drop onto desk mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00020.jpg"
+          },
+          {
+            "id": "c4",
+            "start": 14.8,
+            "end": 15.8,
+            "speed": 1.0,
+            "label": "Strap-hanging front silhouette settle",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00155.jpg"
+          },
+          {
+            "id": "c5",
+            "start": 22.4,
+            "end": 24.5,
+            "speed": 1.0,
+            "label": "Centered handheld full front view",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00235.jpg"
+          },
+          {
+            "id": "c6",
+            "start": 31.8,
+            "end": 34.0,
+            "speed": 1.0,
+            "label": "Floating angled studio hero view",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00330.jpg"
+          },
+          {
+            "id": "c7",
+            "start": 40.8,
+            "end": 43.3,
+            "speed": 1.0,
+            "label": "Close-up rich chestnut pebbled leather texture",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00420.jpg"
+          },
+          {
+            "id": "c8",
+            "start": 47.8,
+            "end": 50.2,
+            "speed": 1.0,
+            "label": "Smooth rear leather and back pocket silhouette",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00490.jpg"
+          },
+          {
+            "id": "c9",
+            "start": 53.2,
+            "end": 55.8,
+            "speed": 1.0,
+            "label": "Close-up unzip and zip of back security pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00545.jpg"
+          },
+          {
+            "id": "c10",
+            "start": 72.6,
+            "end": 74.3,
+            "speed": 1.0,
+            "label": "Wide interior compartment opening detail",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00735.jpg"
+          },
+          {
+            "id": "c11",
+            "start": 75.6,
+            "end": 78.2,
+            "speed": 1.0,
+            "label": "Smooth front metal zipper track demo",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00770.jpg"
+          },
+          {
+            "id": "c12",
+            "start": 113.5,
+            "end": 114.15,
+            "speed": 1.0,
+            "label": "Drop brown leather wallet into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01140.jpg"
+          },
+          {
+            "id": "c13",
+            "start": 118.55,
+            "end": 119.25,
+            "speed": 1.0,
+            "label": "Drop white earbuds case into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01190.jpg"
+          },
+          {
+            "id": "c14",
+            "start": 122.35,
+            "end": 123.3,
+            "speed": 1.0,
+            "label": "Drop blue MagSafe powerbank into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01230.jpg"
+          },
+          {
+            "id": "c15",
+            "start": 198.05,
+            "end": 198.7,
+            "speed": 1.0,
+            "label": "Place glass perfume bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01985.jpg"
+          },
+          {
+            "id": "c16",
+            "start": 201.1,
+            "end": 201.85,
+            "speed": 1.0,
+            "label": "Place white mini bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02015.jpg"
+          },
+          {
+            "id": "c17",
+            "start": 204.65,
+            "end": 205.35,
+            "speed": 1.0,
+            "label": "Place clear mini spray vial into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02050.jpg"
+          },
+          {
+            "id": "c18",
+            "start": 209.15,
+            "end": 209.8,
+            "speed": 1.0,
+            "label": "Place white lip balm tube into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02095.jpg"
+          },
+          {
+            "id": "c19",
+            "start": 210.65,
+            "end": 211.2,
+            "speed": 1.0,
+            "label": "Place silver spray cylinder into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02110.jpg"
+          },
+          {
+            "id": "c20",
+            "start": 211.85,
+            "end": 212.55,
+            "speed": 1.0,
+            "label": "Place yellow-tipped pen into front pocket and settle",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02120.jpg"
+          },
+          {
+            "id": "c21",
+            "start": 221.2,
+            "end": 223.5,
+            "speed": 1.0,
+            "label": "Side profile worn on shoulder",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02225.jpg"
+          },
+          {
+            "id": "c22",
+            "start": 230.8,
+            "end": 233.4,
+            "speed": 1.0,
+            "label": "Front crossbody hip fit showcase",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02320.jpg"
+          },
+          {
+            "id": "c23",
+            "start": 261.4,
+            "end": 263.8,
+            "speed": 1.0,
+            "label": "One-hand flap access while worn",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02625.jpg"
+          },
+          {
+            "id": "c24",
+            "start": 275.5,
+            "end": 277.3,
+            "speed": 1.0,
+            "label": "Sliding perfume back into worn front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02765.jpg"
+          },
+          {
+            "id": "c25",
+            "start": 281.5,
+            "end": 284.1,
+            "speed": 1.0,
+            "label": "Pebbled leather grain and top flap contour",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02830.jpg"
+          },
+          {
+            "id": "c26",
+            "start": 291.0,
+            "end": 293.5,
+            "speed": 1.0,
+            "label": "Bottom leather seam and gusset strength",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02920.jpg"
+          },
+          {
+            "id": "c27",
+            "start": 303.5,
+            "end": 306.0,
+            "speed": 1.0,
+            "label": "Tight macro stitching around D-ring hardware",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03050.jpg"
+          },
+          {
+            "id": "c28",
+            "start": 317.4,
+            "end": 319.8,
+            "speed": 1.0,
+            "label": "Tabletop full front presentation",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03185.jpg"
+          },
+          {
+            "id": "c29",
+            "start": 324.2,
+            "end": 326.8,
+            "speed": 1.0,
+            "label": "Hanging display under warm lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03255.jpg"
+          },
+          {
+            "id": "c30",
+            "start": 334.0,
+            "end": 336.4,
+            "speed": 1.0,
+            "label": "3/4 angled depth showcase",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03350.jpg"
+          },
+          {
+            "id": "c31",
+            "start": 346.6,
+            "end": 349.4,
+            "speed": 1.0,
+            "label": "Still freestanding upright desk hero",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03480.jpg"
+          },
+          {
+            "id": "c32",
+            "start": 376.8,
+            "end": 379.6,
+            "speed": 1.0,
+            "label": "Final crisp upright front hero close",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03780.jpg"
+          }
+        ]
+      },
+      "v4": {
+        "sourceFilename": "VID_20261225_151116.mp4",
+        "clips": [
+          {
+            "id": "c1",
+            "start": 21.45,
+            "end": 23.85,
+            "speed": 1.5,
+            "label": "Hook 1: Mid-entry palm pop-up into centered front hero",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00225.jpg"
+          },
+          {
+            "id": "c2",
+            "start": 75.6,
+            "end": 78.1,
+            "speed": 1.0,
+            "label": "Hook 2: Crisp metallic front exterior zipper pull",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00770.jpg"
+          },
+          {
+            "id": "c3",
+            "start": 1.0,
+            "end": 2.85,
+            "speed": 1.5,
+            "label": "Mid-entry drop onto gray desk mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00020.jpg"
+          },
+          {
+            "id": "c4",
+            "start": 31.4,
+            "end": 34.0,
+            "speed": 1.0,
+            "label": "Floating front showcase beside warm lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00325.jpg"
+          },
+          {
+            "id": "c5",
+            "start": 40.8,
+            "end": 43.4,
+            "speed": 1.0,
+            "label": "Pebbled leather grain close-up tilt",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00420.jpg"
+          },
+          {
+            "id": "c6",
+            "start": 47.8,
+            "end": 50.3,
+            "speed": 1.0,
+            "label": "Smooth back leather panel showcase",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00490.jpg"
+          },
+          {
+            "id": "c7",
+            "start": 53.2,
+            "end": 55.9,
+            "speed": 1.0,
+            "label": "Back security pocket unzip and zip",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00545.jpg"
+          },
+          {
+            "id": "c8",
+            "start": 59.6,
+            "end": 61.9,
+            "speed": 1.0,
+            "label": "Flipping magnetic snap flap open",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00610.jpg"
+          },
+          {
+            "id": "c9",
+            "start": 72.5,
+            "end": 74.35,
+            "speed": 1.0,
+            "label": "Roomy suede-lined interior compartment look",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00735.jpg"
+          },
+          {
+            "id": "c10",
+            "start": 113.5,
+            "end": 114.15,
+            "speed": 1.0,
+            "label": "Drop brown leather wallet into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01140.jpg"
+          },
+          {
+            "id": "c11",
+            "start": 118.55,
+            "end": 119.25,
+            "speed": 1.0,
+            "label": "Drop white earbuds case into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01190.jpg"
+          },
+          {
+            "id": "c12",
+            "start": 122.35,
+            "end": 123.3,
+            "speed": 1.0,
+            "label": "Drop blue MagSafe powerbank into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01230.jpg"
+          },
+          {
+            "id": "c13",
+            "start": 198.05,
+            "end": 198.7,
+            "speed": 1.0,
+            "label": "Place glass perfume bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01985.jpg"
+          },
+          {
+            "id": "c14",
+            "start": 201.1,
+            "end": 201.85,
+            "speed": 1.0,
+            "label": "Place white mini bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02015.jpg"
+          },
+          {
+            "id": "c15",
+            "start": 204.65,
+            "end": 205.35,
+            "speed": 1.0,
+            "label": "Place clear mini spray vial into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02050.jpg"
+          },
+          {
+            "id": "c16",
+            "start": 209.15,
+            "end": 209.8,
+            "speed": 1.0,
+            "label": "Place white lip balm tube into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02095.jpg"
+          },
+          {
+            "id": "c17",
+            "start": 210.65,
+            "end": 211.2,
+            "speed": 1.0,
+            "label": "Place silver spray cylinder into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02110.jpg"
+          },
+          {
+            "id": "c18",
+            "start": 211.85,
+            "end": 212.55,
+            "speed": 1.0,
+            "label": "Place yellow-tipped pen into front pocket and settle",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02120.jpg"
+          },
+          {
+            "id": "c19",
+            "start": 221.2,
+            "end": 223.8,
+            "speed": 1.0,
+            "label": "Side shoulder crossbody drape",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02225.jpg"
+          },
+          {
+            "id": "c20",
+            "start": 224.8,
+            "end": 227.4,
+            "speed": 1.0,
+            "label": "Body turn highlighting shoulder strap fit",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02260.jpg"
+          },
+          {
+            "id": "c21",
+            "start": 230.8,
+            "end": 233.5,
+            "speed": 1.0,
+            "label": "Front-hip crossbody hero wear",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02320.jpg"
+          },
+          {
+            "id": "c22",
+            "start": 261.3,
+            "end": 264.1,
+            "speed": 1.0,
+            "label": "Flipping flap open and reaching in while worn",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02625.jpg"
+          },
+          {
+            "id": "c23",
+            "start": 275.3,
+            "end": 277.45,
+            "speed": 1.0,
+            "label": "Slipping perfume back into worn pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02765.jpg"
+          },
+          {
+            "id": "c24",
+            "start": 281.4,
+            "end": 284.1,
+            "speed": 1.0,
+            "label": "Macro pebbled leather and D-ring detail",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02830.jpg"
+          },
+          {
+            "id": "c25",
+            "start": 290.8,
+            "end": 293.4,
+            "speed": 1.0,
+            "label": "Structured bottom corner piping pan",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02920.jpg"
+          },
+          {
+            "id": "c26",
+            "start": 299.6,
+            "end": 302.3,
+            "speed": 1.0,
+            "label": "Close-up magnetic snap and zipper teeth",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03010.jpg"
+          },
+          {
+            "id": "c27",
+            "start": 317.4,
+            "end": 320.0,
+            "speed": 1.0,
+            "label": "Tabletop full front showcase",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03185.jpg"
+          },
+          {
+            "id": "c28",
+            "start": 324.0,
+            "end": 326.8,
+            "speed": 1.0,
+            "label": "Hanging display under warm desk light",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03255.jpg"
+          },
+          {
+            "id": "c29",
+            "start": 333.8,
+            "end": 336.4,
+            "speed": 1.0,
+            "label": "3/4 angled depth showcase",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03350.jpg"
+          },
+          {
+            "id": "c30",
+            "start": 346.5,
+            "end": 349.1,
+            "speed": 1.0,
+            "label": "Freestanding upright bag on gray mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03480.jpg"
+          },
+          {
+            "id": "c31",
+            "start": 361.3,
+            "end": 363.8,
+            "speed": 1.5,
+            "label": "Mid-entry top-handle placement onto desk",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03625.jpg"
+          },
+          {
+            "id": "c32",
+            "start": 376.5,
+            "end": 379.5,
+            "speed": 1.0,
+            "label": "Final crisp upright front settle",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03780.jpg"
+          }
+        ]
+      },
+      "v5": {
+        "sourceFilename": "VID_20261225_151116.mp4",
+        "clips": [
+          {
+            "id": "c1",
+            "start": 361.3,
+            "end": 363.8,
+            "speed": 1.5,
+            "label": "Hook 1: Mid-entry top-handle placement upright onto desk",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03625.jpg"
+          },
+          {
+            "id": "c2",
+            "start": 230.8,
+            "end": 233.4,
+            "speed": 1.0,
+            "label": "Hook 2: Front-hip crossbody wear hero",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02320.jpg"
+          },
+          {
+            "id": "c3",
+            "start": 1.0,
+            "end": 2.85,
+            "speed": 1.5,
+            "label": "Mid-entry drop onto gray desk mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00020.jpg"
+          },
+          {
+            "id": "c4",
+            "start": 22.2,
+            "end": 24.7,
+            "speed": 1.0,
+            "label": "Centered handheld front view in studio light",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00235.jpg"
+          },
+          {
+            "id": "c5",
+            "start": 31.5,
+            "end": 34.1,
+            "speed": 1.0,
+            "label": "Floating front showcase beside mushroom lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00330.jpg"
+          },
+          {
+            "id": "c6",
+            "start": 40.8,
+            "end": 43.4,
+            "speed": 1.0,
+            "label": "Close-up pebbled brown leather flap",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00420.jpg"
+          },
+          {
+            "id": "c7",
+            "start": 47.8,
+            "end": 50.3,
+            "speed": 1.0,
+            "label": "Rear leather panel and zipper pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00490.jpg"
+          },
+          {
+            "id": "c8",
+            "start": 53.2,
+            "end": 56.0,
+            "speed": 1.0,
+            "label": "Unzip and zip back security pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00545.jpg"
+          },
+          {
+            "id": "c9",
+            "start": 59.6,
+            "end": 61.9,
+            "speed": 1.0,
+            "label": "Magnetic flap pop open",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00610.jpg"
+          },
+          {
+            "id": "c10",
+            "start": 72.5,
+            "end": 74.35,
+            "speed": 1.0,
+            "label": "Open front compartment interior look",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00735.jpg"
+          },
+          {
+            "id": "c11",
+            "start": 75.6,
+            "end": 78.2,
+            "speed": 1.0,
+            "label": "Front exterior zipper smooth glide",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00770.jpg"
+          },
+          {
+            "id": "c12",
+            "start": 113.5,
+            "end": 114.15,
+            "speed": 1.0,
+            "label": "Drop brown leather wallet into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01140.jpg"
+          },
+          {
+            "id": "c13",
+            "start": 118.55,
+            "end": 119.25,
+            "speed": 1.0,
+            "label": "Drop white earbuds case into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01190.jpg"
+          },
+          {
+            "id": "c14",
+            "start": 122.35,
+            "end": 123.3,
+            "speed": 1.0,
+            "label": "Drop blue MagSafe powerbank into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01230.jpg"
+          },
+          {
+            "id": "c15",
+            "start": 198.05,
+            "end": 198.7,
+            "speed": 1.0,
+            "label": "Place glass perfume bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01985.jpg"
+          },
+          {
+            "id": "c16",
+            "start": 201.1,
+            "end": 201.85,
+            "speed": 1.0,
+            "label": "Place white mini bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02015.jpg"
+          },
+          {
+            "id": "c17",
+            "start": 204.65,
+            "end": 205.35,
+            "speed": 1.0,
+            "label": "Place clear mini spray vial into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02050.jpg"
+          },
+          {
+            "id": "c18",
+            "start": 209.15,
+            "end": 209.8,
+            "speed": 1.0,
+            "label": "Place white lip balm tube into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02095.jpg"
+          },
+          {
+            "id": "c19",
+            "start": 210.65,
+            "end": 211.2,
+            "speed": 1.0,
+            "label": "Place silver spray cylinder into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02110.jpg"
+          },
+          {
+            "id": "c20",
+            "start": 211.85,
+            "end": 212.55,
+            "speed": 1.0,
+            "label": "Place yellow-tipped pen into front pocket and settle",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02120.jpg"
+          },
+          {
+            "id": "c21",
+            "start": 221.2,
+            "end": 223.8,
+            "speed": 1.0,
+            "label": "Side shoulder hang wear",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02225.jpg"
+          },
+          {
+            "id": "c22",
+            "start": 224.8,
+            "end": 227.4,
+            "speed": 1.0,
+            "label": "Turning to show crossbody strap profile",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02260.jpg"
+          },
+          {
+            "id": "c23",
+            "start": 261.3,
+            "end": 264.1,
+            "speed": 1.0,
+            "label": "Opening worn bag flap to grab perfume",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02625.jpg"
+          },
+          {
+            "id": "c24",
+            "start": 275.3,
+            "end": 277.45,
+            "speed": 1.0,
+            "label": "Putting perfume back while wearing bag",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02765.jpg"
+          },
+          {
+            "id": "c25",
+            "start": 281.4,
+            "end": 284.1,
+            "speed": 1.0,
+            "label": "Macro brown leather texture and D-ring",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02830.jpg"
+          },
+          {
+            "id": "c26",
+            "start": 290.8,
+            "end": 293.4,
+            "speed": 1.0,
+            "label": "Structured leather bottom seam",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02920.jpg"
+          },
+          {
+            "id": "c27",
+            "start": 299.6,
+            "end": 302.3,
+            "speed": 1.0,
+            "label": "Magnetic snap and zipper hardware close-up",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03010.jpg"
+          },
+          {
+            "id": "c28",
+            "start": 317.4,
+            "end": 320.0,
+            "speed": 1.0,
+            "label": "Full front tabletop showcase",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03185.jpg"
+          },
+          {
+            "id": "c29",
+            "start": 324.0,
+            "end": 326.8,
+            "speed": 1.0,
+            "label": "Hanging silhouette beside warm lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03255.jpg"
+          },
+          {
+            "id": "c30",
+            "start": 333.8,
+            "end": 336.5,
+            "speed": 1.0,
+            "label": "3/4 angled side depth profile",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03350.jpg"
+          },
+          {
+            "id": "c31",
+            "start": 346.5,
+            "end": 349.1,
+            "speed": 1.0,
+            "label": "Freestanding upright desk hero",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03480.jpg"
+          },
+          {
+            "id": "c32",
+            "start": 376.5,
+            "end": 379.5,
+            "speed": 1.0,
+            "label": "Final upright closing hero bounce",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03780.jpg"
+          }
+        ]
+      },
+      "v6": {
+        "sourceFilename": "VID_20261225_151116.mp4",
+        "clips": [
+          {
+            "id": "c1",
+            "start": 372.7,
+            "end": 375.2,
+            "speed": 1.5,
+            "label": "Hook 1: Mid-entry flat-lay desk toss speed ramp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03740.jpg"
+          },
+          {
+            "id": "c2",
+            "start": 53.2,
+            "end": 56.2,
+            "speed": 1.0,
+            "label": "Hook 2 (Boomerang #1): Back zipper pull reverse boomerang",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00545.jpg"
+          },
+          {
+            "id": "c3",
+            "start": 230.9,
+            "end": 232.9,
+            "speed": 2.0,
+            "label": "Flash front-hip crossbody wear",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02320.jpg"
+          },
+          {
+            "id": "c4",
+            "start": 299.6,
+            "end": 301.8,
+            "speed": 2.0,
+            "label": "Flash macro magnetic snap & zipper hardware",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03005.jpg"
+          },
+          {
+            "id": "c5",
+            "start": 59.7,
+            "end": 62.2,
+            "speed": 1.0,
+            "label": "Boomerang #2: Magnetic flap flip open reverse playback",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00610.jpg"
+          },
+          {
+            "id": "c6",
+            "start": 21.45,
+            "end": 23.95,
+            "speed": 1.5,
+            "label": "Speed-ramp mid-entry palm lift into front view",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00225.jpg"
+          },
+          {
+            "id": "c7",
+            "start": 75.6,
+            "end": 77.7,
+            "speed": 2.0,
+            "label": "Flash metallic front zipper glide",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00765.jpg"
+          },
+          {
+            "id": "c8",
+            "start": 113.5,
+            "end": 114.15,
+            "speed": 1.5,
+            "label": "Drop brown leather wallet into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01140.jpg"
+          },
+          {
+            "id": "c9",
+            "start": 118.55,
+            "end": 119.25,
+            "speed": 1.5,
+            "label": "Drop white earbuds case into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01190.jpg"
+          },
+          {
+            "id": "c10",
+            "start": 122.35,
+            "end": 123.3,
+            "speed": 1.5,
+            "label": "Drop blue MagSafe powerbank into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01230.jpg"
+          },
+          {
+            "id": "c11",
+            "start": 198.05,
+            "end": 198.7,
+            "speed": 1.5,
+            "label": "Place glass perfume bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01985.jpg"
+          },
+          {
+            "id": "c12",
+            "start": 201.1,
+            "end": 201.85,
+            "speed": 1.5,
+            "label": "Place white mini bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02015.jpg"
+          },
+          {
+            "id": "c13",
+            "start": 204.65,
+            "end": 205.35,
+            "speed": 1.5,
+            "label": "Place clear mini spray vial into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02050.jpg"
+          },
+          {
+            "id": "c14",
+            "start": 209.15,
+            "end": 209.8,
+            "speed": 1.5,
+            "label": "Place white lip balm tube into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02095.jpg"
+          },
+          {
+            "id": "c15",
+            "start": 210.65,
+            "end": 211.2,
+            "speed": 1.5,
+            "label": "Place silver spray cylinder into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02110.jpg"
+          },
+          {
+            "id": "c16",
+            "start": 211.85,
+            "end": 212.55,
+            "speed": 1.5,
+            "label": "Place yellow-tipped pen into front pocket and settle",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02120.jpg"
+          },
+          {
+            "id": "c17",
+            "start": 324.2,
+            "end": 326.2,
+            "speed": 2.0,
+            "label": "Flash hanging display under warm lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03250.jpg"
+          },
+          {
+            "id": "c18",
+            "start": 261.4,
+            "end": 264.4,
+            "speed": 1.0,
+            "label": "Boomerang #3: Opening flap & reaching in while wearing bag",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02630.jpg"
+          },
+          {
+            "id": "c19",
+            "start": 281.5,
+            "end": 283.5,
+            "speed": 2.0,
+            "label": "Flash macro leather grain and D-ring",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02825.jpg"
+          },
+          {
+            "id": "c20",
+            "start": 221.3,
+            "end": 223.3,
+            "speed": 2.0,
+            "label": "Flash side shoulder drape",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02225.jpg"
+          },
+          {
+            "id": "c21",
+            "start": 333.8,
+            "end": 336.8,
+            "speed": 1.0,
+            "label": "Boomerang #4: 3/4 structured leather twist reverse playback",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03355.jpg"
+          },
+          {
+            "id": "c22",
+            "start": 1.0,
+            "end": 3.2,
+            "speed": 1.5,
+            "label": "Speed-ramp mid-entry drop onto gray desk mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00020.jpg"
+          },
+          {
+            "id": "c23",
+            "start": 346.6,
+            "end": 348.6,
+            "speed": 2.0,
+            "label": "Flash freestanding upright desk hero",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03475.jpg"
+          },
+          {
+            "id": "c24",
+            "start": 376.5,
+            "end": 379.5,
+            "speed": 1.0,
+            "label": "Closing ramp-down settle on upright front hero",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03780.jpg"
+          }
+        ]
+      },
+      "v7": {
+        "sourceFilename": "VID_20261225_151116.mp4",
+        "clips": [
+          {
+            "id": "c1",
+            "start": 351.2,
+            "end": 352.3,
+            "speed": 1.0,
+            "label": "Hook 1: Crisp handheld front presentation",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03520.jpg"
+          },
+          {
+            "id": "c2",
+            "start": 372.7,
+            "end": 374.2,
+            "speed": 1.5,
+            "label": "Hook 2: Mid-entry flat-lay desk toss",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03735.jpg"
+          },
+          {
+            "id": "c3",
+            "start": 1.0,
+            "end": 2.5,
+            "speed": 1.5,
+            "label": "Mid-entry drop onto desk mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00020.jpg"
+          },
+          {
+            "id": "c4",
+            "start": 22.6,
+            "end": 23.7,
+            "speed": 1.0,
+            "label": "Centered palm-held front view",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00230.jpg"
+          },
+          {
+            "id": "c5",
+            "start": 32.0,
+            "end": 33.1,
+            "speed": 1.0,
+            "label": "Steady floating front view beside warm lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00325.jpg"
+          },
+          {
+            "id": "c6",
+            "start": 41.2,
+            "end": 42.3,
+            "speed": 1.0,
+            "label": "Close-up pebbled brown leather flap",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00420.jpg"
+          },
+          {
+            "id": "c7",
+            "start": 48.2,
+            "end": 49.3,
+            "speed": 1.0,
+            "label": "Clean back leather panel and pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00490.jpg"
+          },
+          {
+            "id": "c8",
+            "start": 53.3,
+            "end": 54.4,
+            "speed": 1.0,
+            "label": "Unzipping rear security pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00540.jpg"
+          },
+          {
+            "id": "c9",
+            "start": 55.2,
+            "end": 56.35,
+            "speed": 1.0,
+            "label": "Zipping rear security pocket shut",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00560.jpg"
+          },
+          {
+            "id": "c10",
+            "start": 60.2,
+            "end": 61.35,
+            "speed": 1.0,
+            "label": "Flipping magnetic snap flap open",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00610.jpg"
+          },
+          {
+            "id": "c11",
+            "start": 72.6,
+            "end": 73.75,
+            "speed": 1.0,
+            "label": "Interior suede-lined compartment reveal",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00730.jpg"
+          },
+          {
+            "id": "c12",
+            "start": 75.8,
+            "end": 76.95,
+            "speed": 1.0,
+            "label": "Front exterior metallic zipper pull",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00765.jpg"
+          },
+          {
+            "id": "c13",
+            "start": 113.5,
+            "end": 114.15,
+            "speed": 1.0,
+            "label": "Drop brown leather wallet into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01140.jpg"
+          },
+          {
+            "id": "c14",
+            "start": 118.55,
+            "end": 119.25,
+            "speed": 1.0,
+            "label": "Drop white earbuds case into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01190.jpg"
+          },
+          {
+            "id": "c15",
+            "start": 122.35,
+            "end": 123.3,
+            "speed": 1.0,
+            "label": "Drop blue MagSafe powerbank into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01230.jpg"
+          },
+          {
+            "id": "c16",
+            "start": 198.05,
+            "end": 198.7,
+            "speed": 1.0,
+            "label": "Place glass perfume bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01985.jpg"
+          },
+          {
+            "id": "c17",
+            "start": 201.1,
+            "end": 201.85,
+            "speed": 1.0,
+            "label": "Place white mini bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02015.jpg"
+          },
+          {
+            "id": "c18",
+            "start": 204.65,
+            "end": 205.35,
+            "speed": 1.0,
+            "label": "Place clear mini spray vial into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02050.jpg"
+          },
+          {
+            "id": "c19",
+            "start": 209.15,
+            "end": 209.8,
+            "speed": 1.0,
+            "label": "Place white lip balm tube into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02095.jpg"
+          },
+          {
+            "id": "c20",
+            "start": 210.65,
+            "end": 211.2,
+            "speed": 1.0,
+            "label": "Place silver spray cylinder into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02110.jpg"
+          },
+          {
+            "id": "c21",
+            "start": 211.85,
+            "end": 212.55,
+            "speed": 1.0,
+            "label": "Place yellow-tipped pen into front pocket and settle",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02120.jpg"
+          },
+          {
+            "id": "c22",
+            "start": 221.6,
+            "end": 222.7,
+            "speed": 1.0,
+            "label": "Side shoulder crossbody drape",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02220.jpg"
+          },
+          {
+            "id": "c23",
+            "start": 225.0,
+            "end": 226.1,
+            "speed": 1.0,
+            "label": "Smooth turn showing shoulder fit",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02255.jpg"
+          },
+          {
+            "id": "c24",
+            "start": 231.2,
+            "end": 232.3,
+            "speed": 1.0,
+            "label": "Front-hip crossbody fit showcase",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02320.jpg"
+          },
+          {
+            "id": "c25",
+            "start": 261.4,
+            "end": 262.55,
+            "speed": 1.0,
+            "label": "Flipping flap open while worn",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02620.jpg"
+          },
+          {
+            "id": "c26",
+            "start": 264.0,
+            "end": 265.15,
+            "speed": 1.0,
+            "label": "Pulling glass perfume bottle from pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02645.jpg"
+          },
+          {
+            "id": "c27",
+            "start": 275.8,
+            "end": 276.95,
+            "speed": 1.0,
+            "label": "Returning perfume bottle to pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02765.jpg"
+          },
+          {
+            "id": "c28",
+            "start": 281.8,
+            "end": 282.9,
+            "speed": 1.0,
+            "label": "Macro pebbled leather flap and D-ring",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02825.jpg"
+          },
+          {
+            "id": "c29",
+            "start": 291.5,
+            "end": 292.6,
+            "speed": 1.0,
+            "label": "Structured bottom corner leather piping",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02920.jpg"
+          },
+          {
+            "id": "c30",
+            "start": 300.0,
+            "end": 301.1,
+            "speed": 1.0,
+            "label": "Close-up magnetic button and metal zipper",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03005.jpg"
+          },
+          {
+            "id": "c31",
+            "start": 317.8,
+            "end": 318.9,
+            "speed": 1.0,
+            "label": "Tabletop full front view",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03185.jpg"
+          },
+          {
+            "id": "c32",
+            "start": 324.6,
+            "end": 325.7,
+            "speed": 1.0,
+            "label": "Hanging display beside warm desk lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03250.jpg"
+          },
+          {
+            "id": "c33",
+            "start": 334.5,
+            "end": 335.6,
+            "speed": 1.0,
+            "label": "3/4 angled depth profile",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03350.jpg"
+          },
+          {
+            "id": "c34",
+            "start": 347.0,
+            "end": 348.1,
+            "speed": 1.0,
+            "label": "Freestanding upright desk hero",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03475.jpg"
+          },
+          {
+            "id": "c35",
+            "start": 361.3,
+            "end": 362.85,
+            "speed": 1.5,
+            "label": "Mid-entry top-handle placement upright",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03620.jpg"
+          },
+          {
+            "id": "c36",
+            "start": 377.5,
+            "end": 378.65,
+            "speed": 1.0,
+            "label": "Crisp upright front closing hero",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03780.jpg"
+          }
+        ]
+      },
+      "v8": {
+        "sourceFilename": "VID_20261225_151116.mp4",
+        "clips": [
+          {
+            "id": "c1",
+            "start": 231.0,
+            "end": 233.0,
+            "speed": 1.0,
+            "label": "Hook 1: Front-hip crossbody lifestyle showcase",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02320.jpg"
+          },
+          {
+            "id": "c2",
+            "start": 261.4,
+            "end": 263.4,
+            "speed": 1.0,
+            "label": "Hook 2: One-hand magnetic flap open while wearing",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02625.jpg"
+          },
+          {
+            "id": "c3",
+            "start": 1.0,
+            "end": 2.75,
+            "speed": 1.5,
+            "label": "Mid-entry drop onto desk mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00020.jpg"
+          },
+          {
+            "id": "c4",
+            "start": 22.4,
+            "end": 24.4,
+            "speed": 1.0,
+            "label": "Centered palm-held front view",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00235.jpg"
+          },
+          {
+            "id": "c5",
+            "start": 31.8,
+            "end": 33.9,
+            "speed": 1.0,
+            "label": "Floating front showcase under warm light",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00330.jpg"
+          },
+          {
+            "id": "c6",
+            "start": 41.0,
+            "end": 43.2,
+            "speed": 1.0,
+            "label": "Close-up pebbled brown leather grain",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00420.jpg"
+          },
+          {
+            "id": "c7",
+            "start": 47.8,
+            "end": 49.8,
+            "speed": 1.0,
+            "label": "Rear leather surface and zipper pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00490.jpg"
+          },
+          {
+            "id": "c8",
+            "start": 53.2,
+            "end": 55.6,
+            "speed": 1.0,
+            "label": "Back security pocket unzip and zip",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00545.jpg"
+          },
+          {
+            "id": "c9",
+            "start": 59.8,
+            "end": 61.5,
+            "speed": 1.0,
+            "label": "Magnetic snap flap reveal",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00605.jpg"
+          },
+          {
+            "id": "c10",
+            "start": 72.6,
+            "end": 74.3,
+            "speed": 1.0,
+            "label": "Interior suede-lined compartment view",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00735.jpg"
+          },
+          {
+            "id": "c11",
+            "start": 75.6,
+            "end": 78.0,
+            "speed": 1.0,
+            "label": "Front exterior zipper glide",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00770.jpg"
+          },
+          {
+            "id": "c12",
+            "start": 113.5,
+            "end": 114.15,
+            "speed": 1.0,
+            "label": "Drop brown leather wallet into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01140.jpg"
+          },
+          {
+            "id": "c13",
+            "start": 118.55,
+            "end": 119.25,
+            "speed": 1.0,
+            "label": "Drop white earbuds case into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01190.jpg"
+          },
+          {
+            "id": "c14",
+            "start": 122.35,
+            "end": 123.3,
+            "speed": 1.0,
+            "label": "Drop blue MagSafe powerbank into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01230.jpg"
+          },
+          {
+            "id": "c15",
+            "start": 198.05,
+            "end": 198.7,
+            "speed": 1.0,
+            "label": "Place glass perfume bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01985.jpg"
+          },
+          {
+            "id": "c16",
+            "start": 201.1,
+            "end": 201.85,
+            "speed": 1.0,
+            "label": "Place white mini bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02015.jpg"
+          },
+          {
+            "id": "c17",
+            "start": 204.65,
+            "end": 205.35,
+            "speed": 1.0,
+            "label": "Place clear mini spray vial into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02050.jpg"
+          },
+          {
+            "id": "c18",
+            "start": 209.15,
+            "end": 209.8,
+            "speed": 1.0,
+            "label": "Place white lip balm tube into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02095.jpg"
+          },
+          {
+            "id": "c19",
+            "start": 210.65,
+            "end": 211.2,
+            "speed": 1.0,
+            "label": "Place silver spray cylinder into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02110.jpg"
+          },
+          {
+            "id": "c20",
+            "start": 211.85,
+            "end": 212.55,
+            "speed": 1.0,
+            "label": "Place yellow-tipped pen into front pocket and settle",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02120.jpg"
+          },
+          {
+            "id": "c21",
+            "start": 221.2,
+            "end": 223.4,
+            "speed": 1.0,
+            "label": "Side shoulder crossbody drape",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02225.jpg"
+          },
+          {
+            "id": "c22",
+            "start": 224.8,
+            "end": 227.1,
+            "speed": 1.0,
+            "label": "Body turn showcasing strap fit",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02260.jpg"
+          },
+          {
+            "id": "c23",
+            "start": 264.0,
+            "end": 265.4,
+            "speed": 1.0,
+            "label": "Pulling perfume bottle out while worn",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02645.jpg"
+          },
+          {
+            "id": "c24",
+            "start": 275.5,
+            "end": 277.3,
+            "speed": 1.0,
+            "label": "Putting perfume back into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02765.jpg"
+          },
+          {
+            "id": "c25",
+            "start": 281.5,
+            "end": 283.8,
+            "speed": 1.0,
+            "label": "Macro leather flap and gunmetal D-ring",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02825.jpg"
+          },
+          {
+            "id": "c26",
+            "start": 291.0,
+            "end": 293.2,
+            "speed": 1.0,
+            "label": "Structured bottom corner stitching",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02920.jpg"
+          },
+          {
+            "id": "c27",
+            "start": 299.6,
+            "end": 301.9,
+            "speed": 1.0,
+            "label": "Magnetic button and metal zipper close-up",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03010.jpg"
+          },
+          {
+            "id": "c28",
+            "start": 317.4,
+            "end": 319.6,
+            "speed": 1.0,
+            "label": "Tabletop full front presentation",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03185.jpg"
+          },
+          {
+            "id": "c29",
+            "start": 324.2,
+            "end": 326.4,
+            "speed": 1.0,
+            "label": "Hanging silhouette beside warm lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03255.jpg"
+          },
+          {
+            "id": "c30",
+            "start": 334.0,
+            "end": 336.1,
+            "speed": 1.0,
+            "label": "3/4 angled compact depth view",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03350.jpg"
+          },
+          {
+            "id": "c31",
+            "start": 346.6,
+            "end": 348.8,
+            "speed": 1.0,
+            "label": "Freestanding upright desk view",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03475.jpg"
+          },
+          {
+            "id": "c32",
+            "start": 361.3,
+            "end": 363.2,
+            "speed": 1.5,
+            "label": "Mid-entry top-handle placement upright",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03620.jpg"
+          },
+          {
+            "id": "c33",
+            "start": 376.8,
+            "end": 379.4,
+            "speed": 1.0,
+            "label": "Final crisp upright hero showcase",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03780.jpg"
+          }
+        ]
+      },
+      "v9": {
+        "sourceFilename": "VID_20261225_151116.mp4",
+        "clips": [
+          {
+            "id": "c1",
+            "start": 334.0,
+            "end": 335.8,
+            "speed": 1.0,
+            "label": "Hook 1: Structured 3/4 leather silhouette profile",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03350.jpg"
+          },
+          {
+            "id": "c2",
+            "start": 31.6,
+            "end": 33.3,
+            "speed": 1.0,
+            "label": "Hook 2: Floating front showcase beside glowing lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00325.jpg"
+          },
+          {
+            "id": "c3",
+            "start": 1.0,
+            "end": 2.65,
+            "speed": 1.5,
+            "label": "Mid-entry drop onto gray desk mat",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00020.jpg"
+          },
+          {
+            "id": "c4",
+            "start": 22.5,
+            "end": 24.2,
+            "speed": 1.0,
+            "label": "Centered palm-held front view",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00235.jpg"
+          },
+          {
+            "id": "c5",
+            "start": 41.0,
+            "end": 42.8,
+            "speed": 1.0,
+            "label": "Pebbled leather grain close-up",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00420.jpg"
+          },
+          {
+            "id": "c6",
+            "start": 53.2,
+            "end": 55.4,
+            "speed": 1.0,
+            "label": "Back zipper pocket smooth pull",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00545.jpg"
+          },
+          {
+            "id": "c7",
+            "start": 59.8,
+            "end": 61.4,
+            "speed": 1.0,
+            "label": "Magnetic flap pop open",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00605.jpg"
+          },
+          {
+            "id": "c8",
+            "start": 72.6,
+            "end": 74.2,
+            "speed": 1.0,
+            "label": "Roomy interior compartment peek",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00735.jpg"
+          },
+          {
+            "id": "c9",
+            "start": 75.6,
+            "end": 77.8,
+            "speed": 1.0,
+            "label": "Front exterior zipper smooth glide",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_00765.jpg"
+          },
+          {
+            "id": "c10",
+            "start": 113.5,
+            "end": 114.15,
+            "speed": 1.0,
+            "label": "Drop brown leather wallet into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01140.jpg"
+          },
+          {
+            "id": "c11",
+            "start": 118.55,
+            "end": 119.25,
+            "speed": 1.0,
+            "label": "Drop white earbuds case into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01190.jpg"
+          },
+          {
+            "id": "c12",
+            "start": 122.35,
+            "end": 123.3,
+            "speed": 1.0,
+            "label": "Drop blue MagSafe powerbank into top compartment",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01230.jpg"
+          },
+          {
+            "id": "c13",
+            "start": 198.05,
+            "end": 198.7,
+            "speed": 1.0,
+            "label": "Place glass perfume bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_01985.jpg"
+          },
+          {
+            "id": "c14",
+            "start": 201.1,
+            "end": 201.85,
+            "speed": 1.0,
+            "label": "Place white mini bottle into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02015.jpg"
+          },
+          {
+            "id": "c15",
+            "start": 204.65,
+            "end": 205.35,
+            "speed": 1.0,
+            "label": "Place clear mini spray vial into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02050.jpg"
+          },
+          {
+            "id": "c16",
+            "start": 209.15,
+            "end": 209.8,
+            "speed": 1.0,
+            "label": "Place white lip balm tube into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02095.jpg"
+          },
+          {
+            "id": "c17",
+            "start": 210.65,
+            "end": 211.2,
+            "speed": 1.0,
+            "label": "Place silver spray cylinder into front pocket",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02110.jpg"
+          },
+          {
+            "id": "c18",
+            "start": 211.85,
+            "end": 212.55,
+            "speed": 1.0,
+            "label": "Place yellow-tipped pen into front pocket and settle",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02120.jpg"
+          },
+          {
+            "id": "c19",
+            "start": 221.3,
+            "end": 223.1,
+            "speed": 1.0,
+            "label": "Side shoulder crossbody fit",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02220.jpg"
+          },
+          {
+            "id": "c20",
+            "start": 230.9,
+            "end": 232.9,
+            "speed": 1.0,
+            "label": "Front-hip crossbody hero wear",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02320.jpg"
+          },
+          {
+            "id": "c21",
+            "start": 261.4,
+            "end": 263.5,
+            "speed": 1.0,
+            "label": "Opening magnetic flap while wearing",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02625.jpg"
+          },
+          {
+            "id": "c22",
+            "start": 275.6,
+            "end": 277.3,
+            "speed": 1.0,
+            "label": "Tucking perfume neatly back inside",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02765.jpg"
+          },
+          {
+            "id": "c23",
+            "start": 281.6,
+            "end": 283.5,
+            "speed": 1.0,
+            "label": "Macro flap leather & gunmetal D-ring",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_02825.jpg"
+          },
+          {
+            "id": "c24",
+            "start": 299.6,
+            "end": 301.5,
+            "speed": 1.0,
+            "label": "Macro magnetic snap & zipper hardware",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03005.jpg"
+          },
+          {
+            "id": "c25",
+            "start": 324.2,
+            "end": 326.1,
+            "speed": 1.0,
+            "label": "Hanging display under warm lamp",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03250.jpg"
+          },
+          {
+            "id": "c26",
+            "start": 346.6,
+            "end": 348.5,
+            "speed": 1.0,
+            "label": "Freestanding upright desk hero",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03475.jpg"
+          },
+          {
+            "id": "c27",
+            "start": 361.3,
+            "end": 363.0,
+            "speed": 1.5,
+            "label": "Mid-entry top-handle placement upright",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03620.jpg"
+          },
+          {
+            "id": "c28",
+            "start": 377.0,
+            "end": 379.4,
+            "speed": 1.0,
+            "label": "Final crisp upright front hero close",
+            "transitionAfter": "cut",
+            "thumbUrl": "/media/clip_thumbs/brown_leather_sling_bag_01/t_03780.jpg"
+          }
+        ]
+      }
+    }
+  }
+}

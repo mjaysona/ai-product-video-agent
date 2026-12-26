@@ -16,6 +16,7 @@ import {
   updateDoc,
   where,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+import { createTimelineEditor } from '/editor.js';
 
 // Normalize 127.0.0.1 to localhost before Firebase Auth popup flows
 const standaloneUrl = new URL(window.location.href);
@@ -38,10 +39,13 @@ let db;
 let currentUser = null;
 let unsubProducts = null;
 let previewCatalog = [];
-let tiktokDirectEnabled = false;
+let editorSlugs = new Set();
+let editorCache = new Map();
+let editorTargetPostId = null;
+let timelineEditor = null;
 let products = [];
 let activeSlug = '';
-let activeSubTab = 'captions'; // 'captions' | 'thumbnails'
+let activeSubTab = 'captions'; // 'captions' | 'thumbnails' | 'editor'
 let activeAccount = 'all';
 let hideUsed = false;
 let uploadingPostKeys = new Set();
@@ -942,6 +946,21 @@ function renderCaptionsTab(product, container) {
         actions.appendChild(uploadBtn);
       }
 
+      if (editorSlugs.has(product.slug)) {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = post.editorDirty
+          ? 'px-3 py-1.5 rounded-lg text-xs font-semibold border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 transition'
+          : 'px-3 py-1.5 rounded-lg text-xs font-semibold border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 transition';
+        editBtn.textContent = post.editorDirty ? 'Edit Timeline (Saved)' : 'Edit Timeline';
+        editBtn.onclick = () => {
+          editorTargetPostId = post.id;
+          activeSubTab = 'editor';
+          render();
+        };
+        actions.appendChild(editBtn);
+      }
+
       const promptBtn = document.createElement('button');
       promptBtn.type = 'button';
       promptBtn.className =
@@ -1081,51 +1100,95 @@ function render() {
   // Subtabs
   const capTab = document.getElementById('subtab-captions');
   const thumbTab = document.getElementById('subtab-thumbnails');
-  capTab.className =
-    activeSubTab === 'captions'
-      ? 'px-4 py-1.5 rounded-lg text-xs font-semibold bg-amber-400 text-zinc-950 transition'
-      : 'px-4 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-100 transition';
-  thumbTab.className =
-    activeSubTab === 'thumbnails'
-      ? 'px-4 py-1.5 rounded-lg text-xs font-semibold bg-amber-400 text-zinc-950 transition'
-      : 'px-4 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-100 transition';
+  const editTab = document.getElementById('subtab-editor');
+  const activeTabCls = 'px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-400 text-zinc-950 transition';
+  const idleTabCls = 'px-3.5 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-100 transition';
+  capTab.className = activeSubTab === 'captions' ? activeTabCls : idleTabCls;
+  thumbTab.className = activeSubTab === 'thumbnails' ? activeTabCls : idleTabCls;
+  editTab.className = activeSubTab === 'editor' ? activeTabCls : idleTabCls;
+
   capTab.onclick = () => {
+    timelineEditor?.stopPlayback();
     activeSubTab = 'captions';
     render();
   };
   thumbTab.onclick = () => {
+    timelineEditor?.stopPlayback();
     activeSubTab = 'thumbnails';
     render();
   };
+  editTab.onclick = () => {
+    activeSubTab = 'editor';
+    render();
+  };
 
-  // Account filter pills
-  const accounts = [
-    'all',
-    ...Array.from(new Set((product.posts || []).map((p) => p.displayName).filter(Boolean))),
-  ];
+  // Account filter pills (hidden on Editor tab)
   const filterWrap = document.getElementById('account-filters');
   filterWrap.innerHTML = '';
-  accounts.forEach((acc) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = acc === 'all' ? 'All Accounts' : acc;
-    btn.className =
-      activeAccount === acc
-        ? 'px-3 py-1 rounded-full text-xs font-semibold bg-zinc-100 text-zinc-950 transition'
-        : 'px-3 py-1 rounded-full text-xs font-medium text-zinc-400 hover:text-zinc-100 bg-zinc-900 border border-zinc-800 transition';
-    btn.onclick = () => {
-      activeAccount = acc;
-      render();
-    };
-    filterWrap.appendChild(btn);
-  });
+  if (activeSubTab !== 'editor') {
+    const accounts = [
+      'all',
+      ...Array.from(new Set((product.posts || []).map((p) => p.displayName).filter(Boolean))),
+    ];
+    accounts.forEach((acc) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = acc === 'all' ? 'All Accounts' : acc;
+      btn.className =
+        activeAccount === acc
+          ? 'px-3 py-1 rounded-full text-xs font-semibold bg-zinc-100 text-zinc-950 transition'
+          : 'px-3 py-1 rounded-full text-xs font-medium text-zinc-400 hover:text-zinc-100 bg-zinc-900 border border-zinc-800 transition';
+      btn.onclick = () => {
+        activeAccount = acc;
+        render();
+      };
+      filterWrap.appendChild(btn);
+    });
+  }
 
   contentArea.innerHTML = '';
   if (activeSubTab === 'captions') {
     renderCaptionsTab(product, contentArea);
-  } else {
+  } else if (activeSubTab === 'thumbnails') {
     renderThumbnailsTab(product, contentArea);
+  } else {
+    renderEditorTab(product, contentArea);
   }
+}
+
+async function renderEditorTab(product, container) {
+  if (!timelineEditor) {
+    timelineEditor = createTimelineEditor({
+      updateProductFields,
+      showToast,
+      copyText,
+    });
+  }
+
+  if (!editorSlugs.has(product.slug)) {
+    timelineEditor.mount(container, product, null, null);
+    return;
+  }
+
+  if (!editorCache.has(product.slug)) {
+    container.innerHTML =
+      '<div class="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">Loading timeline editor...</div>';
+    try {
+      const resp = await fetch(`/api/editor/plans/${encodeURIComponent(product.slug)}`);
+      if (resp.ok) {
+        editorCache.set(product.slug, await resp.json());
+      } else {
+        editorCache.set(product.slug, null);
+      }
+    } catch {
+      editorCache.set(product.slug, null);
+    }
+  }
+
+  if (activeSubTab !== 'editor' || activeSlug !== product.slug) return;
+  const targetPost = editorTargetPostId;
+  editorTargetPostId = null;
+  timelineEditor.mount(container, product, editorCache.get(product.slug), targetPost);
 }
 
 async function boot() {
@@ -1257,6 +1320,7 @@ async function boot() {
   const firebaseConfig = await cfgResp.json();
   const catData = await catResp.json();
   previewCatalog = catData.products || [];
+  editorSlugs = new Set(catData.editorSlugs || []);
 
   // Initial read-only preview before sign-in
   products = previewCatalog.map((item) => ({
