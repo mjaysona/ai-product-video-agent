@@ -64,12 +64,49 @@
         "thumbnails",
         "updatedAt"
       ]
+    },
+    "TikTokAccountSecret": {
+      "title": "TikTok Account OAuth Record (Server-Only)",
+      "description": "Server-owned OAuth credentials and rotated tokens for TikTok Content Posting API draft uploads. Never readable or writable by browser clients; accessed exclusively by server.js via Firebase Admin SDK after owner ID token verification.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Record type: app_config or account",
+          "maxLength": 32
+        },
+        "ownerEmail": {
+          "type": "string",
+          "description": "Verified owner email",
+          "maxLength": 320
+        },
+        "account": {
+          "type": "string",
+          "description": "Account slot identifier (1, 2, 3)",
+          "maxLength": 16
+        },
+        "displayName": {
+          "type": "string",
+          "description": "TikTok display name",
+          "maxLength": 100
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last token update/rotation",
+          "maxLength": 64
+        }
+      },
+      "required": ["kind", "ownerEmail", "updatedAt"]
     }
   },
   "firestore": {
     "/products/{productId}": {
       "schema": "ProductBoard",
       "description": "Owner-scoped product boards storing captions, video links, thumbnails, and used/posted status."
+    },
+    "/tiktok_accounts/{docId}": {
+      "schema": "TikTokAccountSecret",
+      "description": "Server-only TikTok OAuth credentials and rotating tokens (client read/write strictly denied)."
     }
   }
 }

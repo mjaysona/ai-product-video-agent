@@ -216,14 +216,115 @@ function getActiveProduct() {
   return products[0] || null;
 }
 
+let tiktokStatus = null;
+
+async function fetchTikTokStatus() {
+  if (!auth?.currentUser) {
+    tiktokStatus = null;
+    renderAuthControls();
+    return;
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/tiktok/status', {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (resp.ok) {
+      tiktokStatus = await resp.json();
+    } else {
+      tiktokStatus = null;
+    }
+  } catch {
+    tiktokStatus = null;
+  }
+  renderAuthControls();
+  renderTikTokModal();
+}
+
+function renderTikTokModal() {
+  const credsBadge = document.getElementById('tiktok-app-creds-badge');
+  const listEl = document.getElementById('tiktok-accounts-list');
+  if (!credsBadge || !listEl) return;
+
+  if (!tiktokStatus) {
+    credsBadge.textContent = 'Not synced';
+    credsBadge.className = 'px-2 py-0.5 rounded-full text-[11px] font-medium bg-zinc-800 text-zinc-400';
+    listEl.innerHTML = '';
+    return;
+  }
+
+  credsBadge.textContent = tiktokStatus.hasClientCredentials ? 'App Key Ready ✓' : 'App Key Missing';
+  credsBadge.className = tiktokStatus.hasClientCredentials
+    ? 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+    : 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30';
+
+  listEl.innerHTML = '';
+  (tiktokStatus.accounts || []).forEach((acc) => {
+    const card = document.createElement('div');
+    card.className = 'rounded-xl border border-zinc-800 bg-zinc-900/60 p-2.5 space-y-1';
+    const top = document.createElement('div');
+    top.className = 'flex items-center justify-between gap-1';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'font-semibold text-zinc-100 truncate';
+    nameEl.textContent = `${acc.account}. ${acc.displayName}`;
+    const dot = document.createElement('span');
+    dot.className = acc.connected
+      ? 'px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 shrink-0'
+      : 'px-1.5 py-0.5 rounded text-[10px] font-medium bg-zinc-800 text-zinc-400 shrink-0';
+    dot.textContent = acc.connected ? 'Connected' : 'Not set';
+    top.appendChild(nameEl);
+    top.appendChild(dot);
+
+    const sub = document.createElement('p');
+    sub.className = 'text-[10px] text-zinc-400';
+    sub.textContent = acc.connected
+      ? acc.hasRefreshToken
+        ? 'Auto-refresh ready'
+        : 'Access token only'
+      : 'Paste tokens below';
+
+    card.appendChild(top);
+    card.appendChild(sub);
+    listEl.appendChild(card);
+  });
+}
+
+async function openTikTokModal() {
+  const user = await ensureSignedIn();
+  if (!user) return;
+  const modal = document.getElementById('tiktok-modal');
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  await fetchTikTokStatus();
+}
+
+function closeTikTokModal() {
+  const modal = document.getElementById('tiktok-modal');
+  if (!modal) return;
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+}
+
 function renderAuthControls() {
   const wrap = document.getElementById('auth-controls');
   wrap.innerHTML = '';
   if (currentUser) {
+    const ttBtn = document.createElement('button');
+    ttBtn.type = 'button';
+    const connected = tiktokStatus?.connectedCount || 0;
+    const total = tiktokStatus?.totalAccounts || 3;
+    const allReady = tiktokStatus?.hasClientCredentials && connected > 0;
+    ttBtn.className = allReady
+      ? 'px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 transition'
+      : 'px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 transition';
+    ttBtn.textContent = allReady ? `TikTok ${connected}/${total} ✓` : 'Connect TikTok';
+    ttBtn.onclick = () => openTikTokModal();
+    wrap.appendChild(ttBtn);
+
     const info = document.createElement('div');
-    info.className = 'hidden sm:flex items-center gap-2 text-xs text-zinc-300';
+    info.className = 'hidden md:flex items-center gap-2 text-xs text-zinc-300';
     const label = document.createElement('span');
-    label.className = 'max-w-[180px] truncate';
+    label.className = 'max-w-[160px] truncate';
     label.textContent = currentUser.email || currentUser.displayName || 'Signed in';
     info.appendChild(label);
 
@@ -503,7 +604,7 @@ function openVideoModal(product, post) {
   const openLink = document.getElementById('video-drive-open');
   const durationBar = document.getElementById('video-modal-duration-bar');
   const pillsWrap = document.getElementById('video-modal-duration-pills');
-  const modalUploadPromptBtn = document.getElementById('video-modal-upload-prompt-btn');
+  const modalUploadBtn = document.getElementById('video-modal-upload-btn');
   const copyBtn = document.getElementById('video-modal-copy-btn');
   const speedBtn = document.getElementById('vp-speed-btn');
 
@@ -536,11 +637,19 @@ function openVideoModal(product, post) {
       pillsWrap.appendChild(btn);
     });
 
-    modalUploadPromptBtn.onclick = () =>
-      copyText(
-        `Upload ${product.name} #${post.index} (${activeCut.label} cut) to ${post.displayName}'s TikTok draft.`,
-        `Copied ${activeCut.label} upload prompt`
-      );
+    const uploadKey = `${product.slug}::${post.id}`;
+    const isUploading = uploadingPostKeys.has(uploadKey);
+    modalUploadBtn.disabled = isUploading;
+    modalUploadBtn.textContent = isUploading
+      ? 'Uploading...'
+      : `Upload ${activeCut.label} to Draft`;
+    modalUploadBtn.onclick = async () => {
+      modalUploadBtn.disabled = true;
+      modalUploadBtn.textContent = 'Uploading...';
+      await triggerDirectDraftUpload(product, post, activeCut);
+      modalUploadBtn.disabled = false;
+      modalUploadBtn.textContent = `Upload ${activeCut.label} to Draft`;
+    };
   };
 
   if (cuts.length > 0) {
@@ -596,13 +705,25 @@ function closeThumbModal() {
   modal.classList.remove('flex');
 }
 
-async function triggerDirectDraftUpload(product, post) {
+async function triggerDirectDraftUpload(product, post, selectedCut = null) {
   const user = await ensureSignedIn();
   if (!user) return;
+  const cuts = getPostDurations(post);
+  const cut =
+    selectedCut ||
+    cuts.find((c) => c.key === 'normal') ||
+    cuts[0] || { key: 'normal', label: 'Normal', fileId: post.driveFileId };
+
+  if (!cut.fileId) {
+    showToast('No video file available for this item');
+    return;
+  }
+
   const key = `${product.slug}::${post.id}`;
   if (uploadingPostKeys.has(key)) return;
   uploadingPostKeys.add(key);
   render();
+  showToast(`Uploading #${post.index} (${cut.label}) to ${post.displayName}...`);
 
   try {
     const idToken = await user.getIdToken();
@@ -617,16 +738,22 @@ async function triggerDirectDraftUpload(product, post) {
         productDocId,
         postId: post.id,
         account: post.account,
-        driveFileId: post.driveFileId,
+        driveFileId: cut.fileId,
+        durationKey: cut.key,
       }),
     });
     const data = await resp.json();
     if (!resp.ok) {
-      showToast(data.error || 'Upload failed');
-      showBanner(data.error || 'Could not upload draft directly.', false);
+      if (data.code === 'tiktok_not_connected') {
+        showToast('Connect your TikTok accounts first');
+        await openTikTokModal();
+      } else {
+        showToast(data.error || 'Upload failed');
+        showBanner(data.error || 'Could not upload draft directly.', false);
+      }
     } else {
       showBanner('');
-      showToast(`Uploaded #${post.index} to ${post.displayName}'s drafts ✓`);
+      showToast(`Uploaded #${post.index} (${cut.label}) to ${post.displayName}'s drafts ✓`);
     }
   } catch (err) {
     showToast('Upload request failed');
@@ -730,8 +857,9 @@ function renderCaptionsTab(product, container) {
       // Middle Row: Video Thumbnail Preview (centered Play ▶) + Caption & Actions
       const bodyRow = document.createElement('div');
       bodyRow.className = 'flex items-start gap-3';
+      const postCuts = getPostDurations(post);
 
-      if (post.driveFileId) {
+      if (postCuts.length > 0) {
         const thumbBtn = document.createElement('button');
         thumbBtn.type = 'button';
         thumbBtn.setAttribute('aria-label', `Play ${post.videoFilename}`);
@@ -760,7 +888,6 @@ function renderCaptionsTab(product, container) {
         playOverlay.appendChild(playCircle);
         thumbBtn.appendChild(playOverlay);
 
-        const postCuts = getPostDurations(post);
         if (postCuts.length > 1) {
           const cutsPill = document.createElement('span');
           cutsPill.className =
@@ -799,7 +926,8 @@ function renderCaptionsTab(product, container) {
       copyBtn.onclick = () => copyText(`${post.caption}\n\n${post.hashtags}`, 'Copied caption + hashtags');
       actions.appendChild(copyBtn);
 
-      if (tiktokDirectEnabled && post.driveFileId) {
+      if (postCuts.length > 0) {
+        const defaultCut = postCuts.find((c) => c.key === 'normal') || postCuts[0];
         const uploadBtn = document.createElement('button');
         uploadBtn.type = 'button';
         uploadBtn.disabled = isUploading;
@@ -808,9 +936,9 @@ function renderCaptionsTab(product, container) {
         uploadBtn.textContent = isUploading
           ? 'Uploading...'
           : isDrafted
-          ? 'Re-upload to Draft'
+          ? 'Re-upload Draft'
           : 'Upload to Draft';
-        uploadBtn.onclick = () => triggerDirectDraftUpload(product, post);
+        uploadBtn.onclick = () => triggerDirectDraftUpload(product, post, defaultCut);
         actions.appendChild(uploadBtn);
       }
 
@@ -1019,6 +1147,7 @@ async function boot() {
       if (productDropdownOpen) setProductDropdownOpen(false);
       closeVideoModal();
       closeThumbModal();
+      closeTikTokModal();
     }
   });
 
@@ -1030,6 +1159,92 @@ async function boot() {
   document.getElementById('thumb-modal').onclick = (e) => {
     if (e.target.id === 'thumb-modal') closeThumbModal();
   };
+  document.getElementById('close-tiktok-modal').onclick = closeTikTokModal;
+  document.getElementById('tiktok-modal').onclick = (e) => {
+    if (e.target.id === 'tiktok-modal') closeTikTokModal();
+  };
+
+  document.getElementById('tiktok-import-btn').onclick = async () => {
+    const user = await ensureSignedIn();
+    if (!user) return;
+    const ta = document.getElementById('tiktok-env-textarea');
+    const btn = document.getElementById('tiktok-import-btn');
+    const rawEnvText = ta.value.trim();
+    if (!rawEnvText) {
+      showToast('Paste your TIKTOK_* lines first');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Saving...';
+    try {
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/tiktok/import-env', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ rawEnvText }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        showToast(data.error || 'Failed to save credentials');
+      } else {
+        ta.value = '';
+        tiktokStatus = data;
+        renderAuthControls();
+        renderTikTokModal();
+        showToast(`Synced ${data.connectedCount}/${data.totalAccounts} TikTok accounts ✓`);
+      }
+    } catch {
+      showToast('Network error saving credentials');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Save & Sync Accounts';
+    }
+  };
+
+  document.getElementById('tiktok-connect-code-btn').onclick = async () => {
+    const user = await ensureSignedIn();
+    if (!user) return;
+    const account = document.getElementById('tiktok-code-account').value;
+    const codeInput = document.getElementById('tiktok-code-input');
+    const btn = document.getElementById('tiktok-connect-code-btn');
+    const authCode = codeInput.value.trim();
+    if (!authCode) {
+      showToast('Paste an authorization code first');
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Connecting...';
+    try {
+      const idToken = await user.getIdToken();
+      const resp = await fetch('/api/tiktok/connect-code', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ account, authCode }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        showToast(data.error || 'Code exchange failed');
+      } else {
+        codeInput.value = '';
+        tiktokStatus = data;
+        renderAuthControls();
+        renderTikTokModal();
+        showToast(`Connected Account ${account} ✓`);
+      }
+    } catch {
+      showToast('Network error connecting account');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Exchange & Connect';
+    }
+  };
+
   document.getElementById('hide-used-toggle').onchange = (e) => {
     hideUsed = e.target.checked;
     render();
@@ -1042,7 +1257,6 @@ async function boot() {
   const firebaseConfig = await cfgResp.json();
   const catData = await catResp.json();
   previewCatalog = catData.products || [];
-  tiktokDirectEnabled = Boolean(catData.tiktokDirectEnabled);
 
   // Initial read-only preview before sign-in
   products = previewCatalog.map((item) => ({
@@ -1065,17 +1279,19 @@ async function boot() {
     }
 
     if (!user) {
+      tiktokStatus = null;
       products = previewCatalog.map((item) => ({
         ...item,
         slug: item.id,
         _docId: null,
       }));
-      showBanner('Sign in with Google to save your checks, used flags, and draft statuses across devices.', false);
+      showBanner('Sign in with Google to save your checks, used flags, and upload TikTok drafts.', false);
       render();
       return;
     }
 
     showBanner('');
+    fetchTikTokStatus();
     const q = query(collection(db, 'products'), where('ownerId', '==', user.uid));
     let seededOnce = false;
     unsubProducts = onSnapshot(
@@ -1090,7 +1306,6 @@ async function boot() {
           await seedMissingProducts(user, docs);
         }
         if (docs.length > 0) {
-          // Order consistently with catalog newest-first, followed by any extra docs
           const orderMap = new Map(previewCatalog.map((c, idx) => [c.id, idx]));
           docs.sort((a, b) => {
             const ia = orderMap.has(a.slug) ? orderMap.get(a.slug) : 999;

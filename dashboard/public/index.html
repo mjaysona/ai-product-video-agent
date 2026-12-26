@@ -146,7 +146,7 @@
       <!-- Flexible 3-Tier Duration Switcher (Short | Normal | Long) -->
       <div id="video-modal-duration-bar" class="hidden px-3.5 py-1.5 border-b border-zinc-800 bg-zinc-900/60 flex items-center justify-between gap-2 text-[11px] shrink-0">
         <div id="video-modal-duration-pills" class="flex items-center gap-1.5 flex-wrap"></div>
-        <button id="video-modal-upload-prompt-btn" type="button" class="px-2 py-1 rounded-md border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-zinc-300 font-medium shrink-0">Copy Upload Prompt</button>
+        <button id="video-modal-upload-btn" type="button" class="px-2.5 py-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-semibold shrink-0 transition disabled:opacity-50">Upload to Draft</button>
       </div>
 
       <!-- Unobstructed Video Stage -->
@@ -204,6 +204,75 @@
       <div class="px-3.5 py-2.5 border-t border-zinc-800 flex items-center justify-between gap-2 text-xs shrink-0">
         <button id="thumb-modal-used-btn" type="button" class="px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 font-medium">Mark Used</button>
         <a id="thumb-modal-download" href="#" download class="px-4 py-1.5 rounded-lg bg-amber-400 text-zinc-950 font-semibold hover:bg-amber-300 transition">Download JPG</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- TikTok Accounts Connection Modal -->
+  <div id="tiktok-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-6">
+    <div class="w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-950 overflow-hidden shadow-2xl flex flex-col max-h-[92dvh]">
+      <div class="px-4 py-3 border-b border-zinc-800 flex items-center justify-between gap-2 shrink-0">
+        <div>
+          <h3 class="text-sm font-semibold text-zinc-100">TikTok Draft Accounts</h3>
+          <p class="text-[11px] text-zinc-400">Connect your accounts once for 1-tap Upload to Draft with automatic token refresh.</p>
+        </div>
+        <button id="close-tiktok-modal" type="button" class="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium shrink-0">✕</button>
+      </div>
+
+      <div class="p-4 space-y-4 overflow-y-auto text-xs">
+        <!-- Connection Status Cards -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-zinc-300">Connected Accounts</span>
+            <span id="tiktok-app-creds-badge" class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-zinc-800 text-zinc-400">Checking...</span>
+          </div>
+          <div id="tiktok-accounts-list" class="grid grid-cols-1 sm:grid-cols-3 gap-2"></div>
+        </div>
+
+        <!-- Quick Bulk Setup (Paste TIKTOK_* lines) -->
+        <div class="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3.5 space-y-2.5">
+          <div>
+            <h4 class="font-semibold text-zinc-100">Quick Setup — Sync from .env</h4>
+            <p class="text-[11px] text-zinc-400 mt-0.5">Paste your <code class="text-zinc-300">TIKTOK_*</code> lines (client key, secret, and account tokens). Values are stored privately and never shown back in the browser.</p>
+          </div>
+          <textarea
+            id="tiktok-env-textarea"
+            rows="4"
+            placeholder="TIKTOK_CLIENT_KEY=...&#10;TIKTOK_CLIENT_SECRET=...&#10;TIKTOK_ACCESS_TOKEN_1=...&#10;TIKTOK_REFRESH_TOKEN_1=..."
+            class="w-full rounded-xl border border-zinc-700 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-amber-400"
+          ></textarea>
+          <div class="flex items-center justify-end gap-2">
+            <button id="tiktok-import-btn" type="button" class="px-3.5 py-1.5 rounded-lg bg-amber-400 text-zinc-950 font-semibold hover:bg-amber-300 transition disabled:opacity-50">
+              Save &amp; Sync Accounts
+            </button>
+          </div>
+        </div>
+
+        <!-- Single Account Reconnect via One-Time OAuth Code -->
+        <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5 space-y-2.5">
+          <div>
+            <h4 class="font-semibold text-zinc-100">Reconnect Single Account (OAuth Code)</h4>
+            <p class="text-[11px] text-zinc-400 mt-0.5">Use this anytime you re-authorize one TikTok account.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select id="tiktok-code-account" class="rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-zinc-100 focus:outline-none focus:border-amber-400">
+              <option value="1">Account 1 (Armando)</option>
+              <option value="2">Account 2 (Jayson)</option>
+              <option value="3">Account 3 (Mary Jane)</option>
+            </select>
+            <input
+              id="tiktok-code-input"
+              type="text"
+              placeholder="Paste authorization code..."
+              class="sm:col-span-2 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-amber-400"
+            />
+          </div>
+          <div class="flex items-center justify-end">
+            <button id="tiktok-connect-code-btn" type="button" class="px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-semibold transition disabled:opacity-50">
+              Exchange &amp; Connect
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

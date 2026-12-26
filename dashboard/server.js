@@ -37,9 +37,12 @@ const OWNER_EMAIL = (process.env.OWNER_EMAIL || 'mjayson.a@gmail.com').toLowerCa
 const TIKTOK_INIT_URL = 'https://open.tiktokapis.com/v2/post/publish/inbox/video/init/';
 const TIKTOK_STATUS_URL = 'https://open.tiktokapis.com/v2/post/publish/status/fetch/';
 const TIKTOK_TOKEN_URL = 'https://open.tiktokapis.com/v2/oauth/token/';
+const TIKTOK_USER_INFO_URL = 'https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name';
+const DEFAULT_REDIRECT_URI = 'https://monocerum.github.io/ai-product-video-agent/';
 const MIN_CHUNK_SIZE = 5 * 1024 * 1024;
 const MAX_SINGLE_CHUNK_SIZE = 64 * 1024 * 1024;
 const MULTIPART_CHUNK_SIZE = 10 * 1024 * 1024;
+const MAX_STREAM_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB (well under Cloud Run's 32 MiB response cap)
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
@@ -53,11 +56,7 @@ app.get('/firebase-applet-config.json', (_req, res) => {
 app.get('/api/catalog/preview', (_req, res) => {
   res.json({
     products: initialCatalog,
-    tiktokDirectEnabled: Boolean(
-      process.env.TIKTOK_ACCESS_TOKEN_1 ||
-      process.env.TIKTOK_ACCESS_TOKEN_2 ||
-      process.env.TIKTOK_ACCESS_TOKEN_3
-    ),
+    ownerEmailConfigured: Boolean(OWNER_EMAIL),
   });
 });
 
@@ -79,8 +78,6 @@ app.get('/api/thumbnails/:slug/:filename', (req, res) => {
   return res.sendFile(filePath);
 });
 
-const MAX_STREAM_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB (well under Cloud Run's 32 MiB response cap)
-
 function buildBoundedRangeHeader(rawRange) {
   if (!rawRange || typeof rawRange !== 'string') {
     return `bytes=0-${MAX_STREAM_CHUNK_BYTES - 1}`;
@@ -90,7 +87,6 @@ function buildBoundedRangeHeader(rawRange) {
     return `bytes=0-${MAX_STREAM_CHUNK_BYTES - 1}`;
   }
   const [, startStr, endStr] = m;
-  // Suffix range e.g. bytes=-65536
   if (!startStr && endStr) {
     const suffix = Math.min(Number(endStr), MAX_STREAM_CHUNK_BYTES);
     return `bytes=-${Math.max(1, suffix)}`;
@@ -162,6 +158,187 @@ app.get('/api/videos/stream/:driveFileId', async (req, res) => {
   }
 });
 
+// ---- Owner Auth & Server-Only TikTok Token Store (/tiktok_accounts) ----
+
+async function verifyOwner(req) {
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) {
+    const err = new Error('Please sign in with Google first.');
+    err.status = 401;
+    throw err;
+  }
+  const idToken = header.slice(7).trim();
+  const decoded = await adminAuth.verifyIdToken(idToken);
+  const email = (decoded.email || '').toLowerCase();
+  if (!decoded.email_verified || (OWNER_EMAIL && email !== OWNER_EMAIL)) {
+    const err = new Error('Only the workspace owner can manage TikTok accounts or upload drafts.');
+    err.status = 403;
+    throw err;
+  }
+  return decoded;
+}
+
+function normalizeAccountId(raw) {
+  const cleaned = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  if (!cleaned || cleaned === 'config') return '';
+  return cleaned;
+}
+
+async function getTikTokAppConfig() {
+  const snap = await adminDb.collection('tiktok_accounts').doc('config').get();
+  const data = snap.exists ? snap.data() || {} : {};
+  return {
+    clientKey: data.clientKey || process.env.TIKTOK_CLIENT_KEY || '',
+    clientSecret: data.clientSecret || process.env.TIKTOK_CLIENT_SECRET || '',
+  };
+}
+
+async function getTikTokAccountRecord(account) {
+  const acctId = normalizeAccountId(account);
+  if (!acctId) return null;
+  const snap = await adminDb.collection('tiktok_accounts').doc(acctId).get();
+  const data = snap.exists ? snap.data() || {} : {};
+  const suffix = `_${acctId.toUpperCase()}`;
+  const accessToken = data.accessToken || process.env[`TIKTOK_ACCESS_TOKEN${suffix}`] || '';
+  const refreshToken = data.refreshToken || process.env[`TIKTOK_REFRESH_TOKEN${suffix}`] || '';
+  const expiresAt = Number(data.expiresAt || process.env[`TIKTOK_TOKEN_EXPIRES_AT${suffix}`] || 0);
+  const displayName = data.displayName || process.env[`TIKTOK_DISPLAY_NAME${suffix}`] || '';
+  if (!accessToken && !refreshToken) return null;
+  return { account: acctId, accessToken, refreshToken, expiresAt, displayName };
+}
+
+async function fetchTikTokDisplayName(accessToken) {
+  try {
+    const resp = await fetch(TIKTOK_USER_INFO_URL, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!resp.ok) return '';
+    const json = await resp.json();
+    return (json?.data?.user?.display_name || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+async function saveTikTokAccountRecord(acctId, fields) {
+  await adminDb
+    .collection('tiktok_accounts')
+    .doc(acctId)
+    .set(
+      {
+        kind: 'account',
+        ownerEmail: OWNER_EMAIL,
+        account: acctId,
+        ...fields,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+}
+
+async function ensureValidTikTokAccessToken(account, forceRefresh = false) {
+  const acctId = normalizeAccountId(account);
+  const record = await getTikTokAccountRecord(acctId);
+  if (!record) return { accessToken: '', displayName: '' };
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const needsRefresh =
+    forceRefresh ||
+    !record.accessToken ||
+    (record.expiresAt > 0 && record.expiresAt <= nowSec + 60);
+
+  if (!needsRefresh) {
+    return { accessToken: record.accessToken, displayName: record.displayName };
+  }
+
+  const { clientKey, clientSecret } = await getTikTokAppConfig();
+  if (!record.refreshToken || !clientKey || !clientSecret) {
+    return { accessToken: forceRefresh ? '' : record.accessToken, displayName: record.displayName };
+  }
+
+  const resp = await fetch(TIKTOK_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_key: clientKey,
+      client_secret: clientSecret,
+      grant_type: 'refresh_token',
+      refresh_token: record.refreshToken,
+    }),
+  });
+  const tokenJson = await resp.json();
+  if (!tokenJson.access_token) {
+    console.error(`TikTok refresh failed for account ${acctId}:`, tokenJson.error || resp.status);
+    return { accessToken: forceRefresh ? '' : record.accessToken, displayName: record.displayName };
+  }
+
+  const nextAccess = tokenJson.access_token;
+  const nextRefresh = tokenJson.refresh_token || record.refreshToken;
+  const nextExpiresAt =
+    typeof tokenJson.expires_in === 'number' && tokenJson.expires_in > 0
+      ? nowSec + Math.floor(tokenJson.expires_in)
+      : record.expiresAt;
+  const fetchedName = (await fetchTikTokDisplayName(nextAccess)) || record.displayName;
+
+  await saveTikTokAccountRecord(acctId, {
+    accessToken: nextAccess,
+    refreshToken: nextRefresh,
+    expiresAt: nextExpiresAt,
+    displayName: fetchedName,
+  });
+
+  return { accessToken: nextAccess, displayName: fetchedName };
+}
+
+async function buildTikTokStatusPayload() {
+  const { clientKey, clientSecret } = await getTikTokAppConfig();
+  const hasClientCredentials = Boolean(clientKey && clientSecret);
+  const snap = await adminDb.collection('tiktok_accounts').get();
+  const accountMap = new Map();
+
+  for (const docSnap of snap.docs) {
+    if (docSnap.id === 'config') continue;
+    const d = docSnap.data() || {};
+    accountMap.set(docSnap.id, {
+      account: docSnap.id,
+      displayName: d.displayName || `Account ${docSnap.id}`,
+      connected: Boolean(d.accessToken || d.refreshToken),
+      hasRefreshToken: Boolean(d.refreshToken),
+      expiresAt: Number(d.expiresAt || 0),
+      updatedAt: d.updatedAt || '',
+    });
+  }
+
+  // Ensure default 3 slots always appear cleanly in UI
+  const defaultNames = { '1': 'Armando', '2': 'Jayson', '3': 'Mary Jane' };
+  for (const slot of ['1', '2', '3']) {
+    if (!accountMap.has(slot)) {
+      const envRec = await getTikTokAccountRecord(slot);
+      accountMap.set(slot, {
+        account: slot,
+        displayName: envRec?.displayName || defaultNames[slot],
+        connected: Boolean(envRec),
+        hasRefreshToken: Boolean(envRec?.refreshToken),
+        expiresAt: Number(envRec?.expiresAt || 0),
+        updatedAt: '',
+      });
+    }
+  }
+
+  const accounts = Array.from(accountMap.values()).sort((a, b) =>
+    a.account.localeCompare(b.account, undefined, { numeric: true })
+  );
+  const connectedCount = accounts.filter((a) => a.connected).length;
+
+  return {
+    ok: true,
+    hasClientCredentials,
+    connectedCount,
+    totalAccounts: accounts.length,
+    accounts,
+  };
+}
+
 function computeChunkPlan(videoSize) {
   if (videoSize <= MAX_SINGLE_CHUNK_SIZE) {
     return { chunkSize: videoSize, totalChunks: 1 };
@@ -178,81 +355,166 @@ function computeChunkPlan(videoSize) {
   return { chunkSize, totalChunks };
 }
 
-async function getTikTokToken(account) {
-  const suffix = `_${String(account).toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
-  let accessToken = process.env[`TIKTOK_ACCESS_TOKEN${suffix}`] || '';
-  const refreshToken = process.env[`TIKTOK_REFRESH_TOKEN${suffix}`] || '';
-  const clientKey = process.env.TIKTOK_CLIENT_KEY || '';
-  const clientSecret = process.env.TIKTOK_CLIENT_SECRET || '';
+// Get non-secret TikTok connection status for signed-in owner
+app.get('/api/tiktok/status', async (req, res) => {
+  try {
+    await verifyOwner(req);
+    const payload = await buildTikTokStatusPayload();
+    return res.json(payload);
+  } catch (err) {
+    const status = err.status || 401;
+    return res.status(status).json({ error: err.message || 'Unauthorized.' });
+  }
+});
 
-  if (!accessToken && refreshToken && clientKey && clientSecret) {
+// Bulk-import TikTok credentials from pasted .env lines into server-only Firestore
+app.post('/api/tiktok/import-env', async (req, res) => {
+  try {
+    await verifyOwner(req);
+    const rawEnvText = String(req.body?.rawEnvText || '');
+    if (!rawEnvText.trim()) {
+      return res.status(400).json({ error: 'Paste your TIKTOK_* lines from .env first.' });
+    }
+
+    const parsed = {};
+    for (const rawLine of rawEnvText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#') || !line.includes('=')) continue;
+      const eqIdx = line.indexOf('=');
+      const key = line.slice(0, eqIdx).trim();
+      let val = line.slice(eqIdx + 1).trim();
+      if (val.length >= 2 && ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))) {
+        val = val.slice(1, -1);
+      }
+      if (key.startsWith('TIKTOK_') && val) {
+        parsed[key] = val;
+      }
+    }
+
+    if (Object.keys(parsed).length === 0) {
+      return res.status(400).json({ error: 'No TIKTOK_* keys found in the pasted text.' });
+    }
+
+    if (parsed.TIKTOK_CLIENT_KEY || parsed.TIKTOK_CLIENT_SECRET) {
+      const appCfg = {};
+      if (parsed.TIKTOK_CLIENT_KEY) appCfg.clientKey = parsed.TIKTOK_CLIENT_KEY;
+      if (parsed.TIKTOK_CLIENT_SECRET) appCfg.clientSecret = parsed.TIKTOK_CLIENT_SECRET;
+      await adminDb
+        .collection('tiktok_accounts')
+        .doc('config')
+        .set(
+          {
+            kind: 'app_config',
+            ownerEmail: OWNER_EMAIL,
+            ...appCfg,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+    }
+
+    const acctIds = new Set();
+    for (const key of Object.keys(parsed)) {
+      const m = key.match(/^TIKTOK_(?:ACCESS_TOKEN|REFRESH_TOKEN|TOKEN_EXPIRES_AT|DISPLAY_NAME)_([A-Z0-9_-]+)$/);
+      if (m) acctIds.add(m[1].toLowerCase());
+    }
+
+    const defaultNames = { '1': 'Armando', '2': 'Jayson', '3': 'Mary Jane' };
+    for (const acctId of acctIds) {
+      const suf = `_${acctId.toUpperCase()}`;
+      const fields = {};
+      if (parsed[`TIKTOK_ACCESS_TOKEN${suf}`]) fields.accessToken = parsed[`TIKTOK_ACCESS_TOKEN${suf}`];
+      if (parsed[`TIKTOK_REFRESH_TOKEN${suf}`]) fields.refreshToken = parsed[`TIKTOK_REFRESH_TOKEN${suf}`];
+      if (parsed[`TIKTOK_TOKEN_EXPIRES_AT${suf}`] && /^\d+$/.test(parsed[`TIKTOK_TOKEN_EXPIRES_AT${suf}`])) {
+        fields.expiresAt = Number(parsed[`TIKTOK_TOKEN_EXPIRES_AT${suf}`]);
+      }
+      let displayName = parsed[`TIKTOK_DISPLAY_NAME${suf}`] || '';
+      if (!displayName && fields.accessToken) {
+        displayName = await fetchTikTokDisplayName(fields.accessToken);
+      }
+      if (displayName || defaultNames[acctId]) {
+        fields.displayName = displayName || defaultNames[acctId];
+      }
+      await saveTikTokAccountRecord(acctId, fields);
+    }
+
+    const statusPayload = await buildTikTokStatusPayload();
+    return res.json({ ...statusPayload, importedAccounts: acctIds.size });
+  } catch (err) {
+    console.error('Import TikTok env error:', err);
+    return res.status(err.status || 500).json({ error: err.message || 'Failed to save credentials.' });
+  }
+});
+
+// Exchange a one-time TikTok OAuth authorization code for a single account slot
+app.post('/api/tiktok/connect-code', async (req, res) => {
+  try {
+    await verifyOwner(req);
+    const acctId = normalizeAccountId(req.body?.account);
+    const rawCode = String(req.body?.authCode || '').trim();
+    const redirectUri = String(req.body?.redirectUri || DEFAULT_REDIRECT_URI).trim();
+    if (!acctId || !rawCode) {
+      return res.status(400).json({ error: 'Account slot and authorization code are required.' });
+    }
+    const { clientKey, clientSecret } = await getTikTokAppConfig();
+    if (!clientKey || !clientSecret) {
+      return res.status(400).json({ error: 'Save TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET first.' });
+    }
+
+    const code = decodeURIComponent(rawCode);
     const resp = await fetch(TIKTOK_TOKEN_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         client_key: clientKey,
         client_secret: clientSecret,
-        grant_type: 'refresh_token',
-        refresh_token: refreshToken,
+        code,
+        grant_type: 'authorization_code',
+        redirect_uri: redirectUri,
       }),
     });
-    const data = await resp.json();
-    if (data.access_token) {
-      accessToken = data.access_token;
-      process.env[`TIKTOK_ACCESS_TOKEN${suffix}`] = accessToken;
+    const tokenJson = await resp.json();
+    if (!tokenJson.access_token) {
+      return res.status(400).json({
+        error: tokenJson.error_description || tokenJson.error || 'TikTok code exchange failed.',
+      });
     }
-  }
-  return { accessToken, refreshToken, clientKey, clientSecret, suffix };
-}
 
-async function refreshTikTokToken(account) {
-  const suffix = `_${String(account).toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
-  const refreshToken = process.env[`TIKTOK_REFRESH_TOKEN${suffix}`] || '';
-  const clientKey = process.env.TIKTOK_CLIENT_KEY || '';
-  const clientSecret = process.env.TIKTOK_CLIENT_SECRET || '';
-  if (!refreshToken || !clientKey || !clientSecret) return '';
-  const resp = await fetch(TIKTOK_TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_key: clientKey,
-      client_secret: clientSecret,
-      grant_type: 'refresh_token',
-      refresh_token: refreshToken,
-    }),
-  });
-  const data = await resp.json();
-  if (data.access_token) {
-    process.env[`TIKTOK_ACCESS_TOKEN${suffix}`] = data.access_token;
-    return data.access_token;
-  }
-  return '';
-}
+    const nowSec = Math.floor(Date.now() / 1000);
+    const displayName = await fetchTikTokDisplayName(tokenJson.access_token);
+    await saveTikTokAccountRecord(acctId, {
+      accessToken: tokenJson.access_token,
+      refreshToken: tokenJson.refresh_token || '',
+      expiresAt:
+        typeof tokenJson.expires_in === 'number' && tokenJson.expires_in > 0
+          ? nowSec + Math.floor(tokenJson.expires_in)
+          : 0,
+      displayName: displayName || `Account ${acctId}`,
+    });
 
-async function verifyCaller(req) {
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) {
-    throw new Error('Missing sign-in token.');
+    const statusPayload = await buildTikTokStatusPayload();
+    return res.json(statusPayload);
+  } catch (err) {
+    console.error('Connect TikTok code error:', err);
+    return res.status(err.status || 500).json({ error: err.message || 'Failed to connect account.' });
   }
-  const idToken = header.slice(7).trim();
-  const decoded = await adminAuth.verifyIdToken(idToken);
-  return decoded;
-}
+});
 
 // Authenticated real TikTok Draft Upload endpoint (streams MP4 from Drive -> TikTok Inbox)
 app.post('/api/tiktok/upload-draft', async (req, res) => {
   try {
-    const caller = await verifyCaller(req);
-    if (OWNER_EMAIL && (caller.email || '').toLowerCase() !== OWNER_EMAIL) {
-      return res.status(403).json({ error: 'Only the workspace owner can upload drafts to TikTok.' });
-    }
+    const caller = await verifyOwner(req);
+    const { productDocId, postId, account, driveFileId, durationKey } = req.body || {};
+    const acctId = normalizeAccountId(account);
+    const cutKey = ['short', 'normal', 'long'].includes(String(durationKey || '').toLowerCase())
+      ? String(durationKey).toLowerCase()
+      : 'normal';
 
-    const { productDocId, postId, account, driveFileId } = req.body || {};
-    if (!productDocId || !postId || !account || !driveFileId) {
+    if (!productDocId || !postId || !acctId || !driveFileId) {
       return res.status(400).json({ error: 'Missing required fields (productDocId, postId, account, driveFileId).' });
     }
-    if (!/^[A-Za-z0-9_-]+$/.test(String(driveFileId))) {
-      return res.status(400).json({ error: 'Invalid Drive file ID.' });
+    if (!/^[A-Za-z0-9_-]+$/.test(String(driveFileId)) || !allowedDriveVideoIds.has(String(driveFileId))) {
+      return res.status(400).json({ error: 'Invalid or unrecognized Drive video ID.' });
     }
 
     // Verify caller owns the target product document in Firestore
@@ -262,14 +524,15 @@ app.post('/api/tiktok/upload-draft', async (req, res) => {
       return res.status(403).json({ error: 'You do not have permission to update this product.' });
     }
 
-    let { accessToken } = await getTikTokToken(account);
+    let { accessToken, displayName } = await ensureValidTikTokAccessToken(acctId, false);
     if (!accessToken) {
-      return res.status(503).json({
-        error: `Direct TikTok upload is not connected on this server for Account ${account} yet. Use "Copy Upload Prompt" to upload via chat.`,
+      return res.status(409).json({
+        code: 'tiktok_not_connected',
+        error: `Account ${acctId} is not connected yet. Open "TikTok Accounts" in the top bar to connect it.`,
       });
     }
 
-    // Download MP4 from Google Drive public download endpoint
+    // Download MP4 from Google Drive
     const driveUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveFileId)}&export=download&confirm=t`;
     const fileResp = await fetch(driveUrl, { redirect: 'follow' });
     if (!fileResp.ok) {
@@ -309,17 +572,25 @@ app.post('/api/tiktok/upload-draft', async (req, res) => {
 
     let initResp = await doInit(accessToken);
     if (initResp.status === 401) {
-      const refreshed = await refreshTikTokToken(account);
-      if (refreshed) {
-        accessToken = refreshed;
+      const refreshed = await ensureValidTikTokAccessToken(acctId, true);
+      if (refreshed.accessToken) {
+        accessToken = refreshed.accessToken;
         initResp = await doInit(accessToken);
       }
     }
+
     const initJson = await initResp.json();
-    if (!initResp.ok || (initJson.error && initJson.error.code && initJson.error.code !== 'ok')) {
+    const errCode = initJson?.error?.code || '';
+    if (!initResp.ok || (errCode && errCode !== 'ok')) {
+      if (errCode === 'spam_risk_too_many_pending_share') {
+        return res.status(429).json({
+          code: errCode,
+          error: `TikTok inbox limit reached for ${displayName || `Account ${acctId}`} (~5 unopened draft notifications). Open TikTok → Inbox → System Notifications to clear pending drafts, then retry.`,
+        });
+      }
       return res.status(502).json({
-        error: initJson.error?.message || `TikTok upload init failed (HTTP ${initResp.status}).`,
-        code: initJson.error?.code || 'init_failed',
+        code: errCode || 'init_failed',
+        error: initJson?.error?.message || `TikTok upload init failed (HTTP ${initResp.status}).`,
       });
     }
 
@@ -374,18 +645,35 @@ app.post('/api/tiktok/upload-draft', async (req, res) => {
 
     // Persist draft status directly in Firestore
     const existing = snap.data();
-    const updatedPosts = (existing.posts || []).map((p) =>
-      p.id === postId ? { ...p, draftStatus: finalStatus, publishId } : p
-    );
+    const uploadedAt = new Date().toISOString();
+    const updatedPosts = (existing.posts || []).map((p) => {
+      if (p.id !== postId) return p;
+      const prevMap = p.draftStatuses && typeof p.draftStatuses === 'object' ? p.draftStatuses : {};
+      return {
+        ...p,
+        draftStatus: finalStatus,
+        publishId,
+        draftStatuses: {
+          ...prevMap,
+          [cutKey]: { status: finalStatus, publishId, uploadedAt },
+        },
+      };
+    });
     await docRef.update({
       posts: updatedPosts,
-      updatedAt: new Date().toISOString(),
+      updatedAt: uploadedAt,
     });
 
-    return res.json({ ok: true, publishId, status: finalStatus });
+    return res.json({
+      ok: true,
+      publishId,
+      status: finalStatus,
+      durationKey: cutKey,
+      displayName: displayName || `Account ${acctId}`,
+    });
   } catch (err) {
     console.error('Upload draft error:', err);
-    return res.status(500).json({ error: err instanceof Error ? err.message : 'Upload failed.' });
+    return res.status(err.status || 500).json({ error: err.message || 'Upload failed.' });
   }
 });
 

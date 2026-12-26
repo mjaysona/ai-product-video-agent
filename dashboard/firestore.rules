@@ -12,6 +12,7 @@ rules_version = '2';
 //   posts: list (required, <= 30)
 //   thumbnails: list (required, <= 30)
 //   updatedAt: string (required, 1..64)
+// Collection tiktok_accounts (ID: config | 1 | 2 | 3) -> server-only OAuth credentials & rotated tokens
 //
 // Access Matrix:
 // Collection products ->
@@ -19,6 +20,8 @@ rules_version = '2';
 //   create: owner only (isAuthenticated() && request.resource.data.ownerId == request.auth.uid && productId == request.auth.uid + '_' + request.resource.data.slug && isValidProductBoard(request.resource.data))
 //   update: owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid && areImmutableFieldsUnchanged(['ownerId', 'slug']) && isValidProductBoard(request.resource.data))
 //   delete: owner only (isAuthenticated() && resource.data.ownerId == request.auth.uid)
+// Collection tiktok_accounts ->
+//   get, list, create, update, delete: server only via Firebase Admin SDK (all browser client access explicitly denied)
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -104,6 +107,10 @@ service cloud.firestore {
 
       allow delete: if isAuthenticated()
         && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /tiktok_accounts/{docId} {
+      allow read, write: if false;
     }
 
     match /{document=**} {
