@@ -26,11 +26,33 @@ function RootLayout() {
     select: (s) => s.location.pathname.startsWith('/editor'),
   });
 
+  React.useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    if (isEditor) {
+      html.style.overflow = 'hidden';
+      html.style.overscrollBehavior = 'none';
+      body.style.overflow = 'hidden';
+      body.style.overscrollBehavior = 'none';
+    } else {
+      html.style.overflow = '';
+      html.style.overscrollBehavior = '';
+      body.style.overflow = '';
+      body.style.overscrollBehavior = '';
+    }
+    return () => {
+      html.style.overflow = '';
+      html.style.overscrollBehavior = '';
+      body.style.overflow = '';
+      body.style.overscrollBehavior = '';
+    };
+  }, [isEditor]);
+
   return (
     <div
       className={
         isEditor
-          ? 'h-[100dvh] overflow-hidden bg-zinc-950 text-zinc-100 flex flex-col'
+          ? 'fixed inset-0 w-full h-[100dvh] overflow-hidden overscroll-none bg-zinc-950 text-zinc-100 flex flex-col'
           : 'min-h-screen bg-zinc-950 text-zinc-100 flex flex-col'
       }
     >

@@ -48,3 +48,17 @@
 .studio-scrollbar::-webkit-scrollbar-thumb:hover {
   background: rgba(251, 191, 36, 0.7);
 }
+
+@keyframes holdDragFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.animate-hold-drag {
+  transform-origin: left center;
+  animation: holdDragFill 1.8s linear forwards;
+}

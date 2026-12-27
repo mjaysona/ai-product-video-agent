@@ -1,31 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import {
-  DndContext,
-  PointerSensor,
-  TouchSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from '@dnd-kit/core';
-import {
-  SortableContext,
-  horizontalListSortingStrategy,
-  useSortable,
-} from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
-import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
   Clapperboard,
   Copy,
   CopyPlus,
-  GripVertical,
   Maximize2,
   Minimize2,
   Minus,
+  MoveHorizontal,
   Pause,
   Play,
   Plus,
@@ -61,11 +46,8 @@ import {
 } from '@/lib/utils';
 import type { EditorClip, TransitionKey } from '@/types/studio';
 
-// Exact deterministic layout constants so ruler, playhead, and clips align 1:1
-const MIN_CLIP_WIDTH_PX = 64;
-const TRACK_GAP_PX = 6; // Tailwind gap-1.5
-const TRANSITION_BTN_PX = 36; // Tailwind w-9
-const TRANSITION_SLOT_PX = TRACK_GAP_PX + TRANSITION_BTN_PX + TRACK_GAP_PX; // 48px
+const HOLD_TO_DRAG_MS = 2000;
+const HOLD_FEEDBACK_DELAY_MS = 200;
 
 interface TimelineSegment {
   idx: number;
@@ -78,7 +60,7 @@ interface TimelineSegment {
   widthPx: number;
 }
 
-interface RulerMark {
+interface RulerTick {
   key: string;
   px: number;
   label: string;
@@ -92,115 +74,6 @@ interface TrimDragState {
   origStart: number;
   origEnd: number;
   speed: number;
-}
-
-function SortableClipBlock({
-  seg,
-  isSelected,
-  isTrimmingThis,
-  onSelect,
-  onStartTrim,
-}: {
-  seg: TimelineSegment;
-  isSelected: boolean;
-  isTrimmingThis: boolean;
-  onSelect: () => void;
-  onStartTrim: (e: React.PointerEvent<HTMLDivElement>, idx: number, field: 'start' | 'end') => void;
-}) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: seg.clip.id,
-  });
-
-  const style: React.CSSProperties = {
-    width: `${seg.widthPx}px`,
-    transform: CSS.Transform.toString(transform),
-    transition: isTrimmingThis ? 'none' : transition,
-    touchAction: 'pan-x',
-  };
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      data-clip-idx={seg.idx}
-      onClick={onSelect}
-      {...attributes}
-      {...listeners}
-      className={cn(
-        'relative h-[74px] rounded-xl border bg-zinc-900 overflow-hidden shrink-0 cursor-grab active:cursor-grabbing select-none',
-        isSelected
-          ? 'ring-2 ring-amber-400 border-amber-400 shadow-lg shadow-amber-500/15'
-          : 'border-zinc-700/90 hover:border-zinc-500',
-        isDragging && 'opacity-50 z-30 shadow-2xl'
-      )}
-    >
-      {seg.clip.thumbUrl && (
-        <img
-          src={seg.clip.thumbUrl}
-          alt={seg.clip.label}
-          draggable={false}
-          className="absolute inset-0 w-full h-full object-cover opacity-55 pointer-events-none"
-        />
-      )}
-      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/50 pointer-events-none" />
-
-      {/* Clip info content */}
-      <div
-        className={cn(
-          'relative z-10 h-full py-1.5 flex flex-col justify-between pointer-events-none',
-          isSelected ? 'px-4' : 'px-1.5'
-        )}
-      >
-        <div className="flex items-center justify-between gap-1">
-          <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-black/75 text-[10px] font-bold text-zinc-100">
-            <GripVertical className="w-2.5 h-2.5 text-zinc-400" />#{seg.idx + 1}
-          </span>
-          <span className="px-1 py-0.5 rounded bg-black/75 text-[9px] font-mono text-amber-300">
-            {seg.clip.speed}x
-          </span>
-        </div>
-        <div className="space-y-0.5">
-          <p className="text-[10px] font-medium text-zinc-100 truncate leading-tight">
-            {seg.clip.label}
-          </p>
-          <p className="text-[9px] font-mono text-zinc-200 leading-none truncate">
-            {seg.tlStart.toFixed(1)}s–{seg.tlEnd.toFixed(1)}s{' '}
-            <span className="text-amber-300/90">({seg.dur.toFixed(1)}s)</span>
-          </p>
-        </div>
-      </div>
-
-      {/* Draggable Left (In) & Right (Out) Edge Trim Handles on Selected Clip */}
-      {isSelected && (
-        <>
-          <div
-            role="slider"
-            aria-label={`Trim clip #${seg.idx + 1} start`}
-            title="Drag to trim clip start"
-            onPointerDown={(e) => onStartTrim(e, seg.idx, 'start')}
-            onTouchStart={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            style={{ touchAction: 'none' }}
-            className="absolute left-0 top-0 bottom-0 w-4 z-20 bg-amber-400 hover:bg-amber-300 cursor-ew-resize flex items-center justify-center shadow"
-          >
-            <span className="w-0.5 h-5 rounded-full bg-zinc-950/80" />
-          </div>
-          <div
-            role="slider"
-            aria-label={`Trim clip #${seg.idx + 1} end`}
-            title="Drag to trim clip end"
-            onPointerDown={(e) => onStartTrim(e, seg.idx, 'end')}
-            onTouchStart={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            style={{ touchAction: 'none' }}
-            className="absolute right-0 top-0 bottom-0 w-4 z-20 bg-amber-400 hover:bg-amber-300 cursor-ew-resize flex items-center justify-center shadow"
-          >
-            <span className="w-0.5 h-5 rounded-full bg-zinc-950/80" />
-          </div>
-        </>
-      )}
-    </div>
-  );
 }
 
 export function EditorPage() {
@@ -223,7 +96,6 @@ export function EditorPage() {
   const setActiveTransitionIdx = useEditorStore((s) => s.setActiveTransitionIdx);
   const setZoomPxPerSec = useEditorStore((s) => s.setZoomPxPerSec);
   const setIsMuted = useEditorStore((s) => s.setIsMuted);
-  const reorderClipsById = useEditorStore((s) => s.reorderClipsById);
   const moveClip = useEditorStore((s) => s.moveClip);
   const duplicateClip = useEditorStore((s) => s.duplicateClip);
   const deleteClip = useEditorStore((s) => s.deleteClip);
@@ -265,7 +137,7 @@ export function EditorPage() {
     return availablePosts[0];
   }, [availablePosts, search.video]);
 
-  // Playback, stage & timeline refs
+  // Refs for preview stage & timeline
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -280,10 +152,11 @@ export function EditorPage() {
   const [previewFill, setPreviewFill] = useState(1);
   const [showPinchHud, setShowPinchHud] = useState(false);
 
-  // Timeline Pinch HUD & Edge Trim HUD state
+  // Timeline interaction HUDs & 2-second hold-to-drag state
   const [showTimelineZoomHud, setShowTimelineZoomHud] = useState(false);
   const [trimHudText, setTrimHudText] = useState<string | null>(null);
-  const [trimmingClipIdx, setTrimmingClipIdx] = useState<number | null>(null);
+  const [holdingClipIdx, setHoldingClipIdx] = useState<number | null>(null);
+  const [draggingClipIdx, setDraggingClipIdx] = useState<number | null>(null);
 
   const previewFillRef = useRef(previewFill);
   previewFillRef.current = previewFill;
@@ -304,12 +177,28 @@ export function EditorPage() {
     midX: number;
     anchorRatio: number;
   } | null>(null);
+  const isTimelinePinchingRef = useRef(false);
   const timelineZoomHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userManualScrollUntilRef = useRef<number>(0);
 
+  // 2-Second Hold-to-Drag refs (100% isolated from 2-finger pinch!)
+  const holdFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdActivateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdSessionRef = useRef<{
+    pointerId: number;
+    idx: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const draggingClipIdxRef = useRef<number | null>(null);
+  const ignoreNextClipClickRef = useRef(false);
+
+  // Edge trim refs
   const trimDragRef = useRef<TrimDragState | null>(null);
   const lastTrimScrubTsRef = useRef<number>(0);
 
+  // Playback state & refs
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimelineTime, setCurrentTimelineTime] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -323,7 +212,7 @@ export function EditorPage() {
   const transitionTokenRef = useRef(0);
   const loadedPlanKeyRef = useRef<string>('');
 
-  // Compute Row 1 preview box width (height always 100% of Row 1)
+  // Row 1 preview box width (height always 100% of Row 1)
   const fitWidth = useMemo(() => {
     if (stageSize.w <= 0 || stageSize.h <= 0) return 0;
     return Math.min(stageSize.w, Math.round(stageSize.h * videoAspect));
@@ -347,30 +236,36 @@ export function EditorPage() {
     timelineZoomHudTimerRef.current = setTimeout(() => setShowTimelineZoomHud(false), 900);
   }, []);
 
-  // Deterministic timeline layout (pixel-accurate with clips + transition slots!)
+  // Cancel any pending 2s hold or active drag mode (called immediately when 2nd finger lands!)
+  const cancelHoldAndDrag = useCallback(() => {
+    if (holdFeedbackTimerRef.current) {
+      clearTimeout(holdFeedbackTimerRef.current);
+      holdFeedbackTimerRef.current = null;
+    }
+    if (holdActivateTimerRef.current) {
+      clearTimeout(holdActivateTimerRef.current);
+      holdActivateTimerRef.current = null;
+    }
+    holdSessionRef.current = null;
+    draggingClipIdxRef.current = null;
+    setHoldingClipIdx(null);
+    setDraggingClipIdx(null);
+  }, []);
+
+  // 100% Linear continuous time layout (clips sit flush, floating transitions use 0px!)
   const layout = useMemo(() => {
     let timeCursor = 0;
-    let pxCursor = 0;
     const segments: TimelineSegment[] = clips.map((clip, idx) => {
       const dur = clipOutputDuration(clip);
-      const widthPx = Math.max(MIN_CLIP_WIDTH_PX, Math.round(dur * zoomPxPerSec));
-      const pxStart = pxCursor;
-      const pxEnd = pxStart + widthPx;
-      const seg: TimelineSegment = {
-        idx,
-        clip,
-        tlStart: timeCursor,
-        tlEnd: timeCursor + dur,
-        dur,
-        pxStart,
-        pxEnd,
-        widthPx,
-      };
-      timeCursor += dur;
-      pxCursor = pxEnd + (idx < clips.length - 1 ? TRANSITION_SLOT_PX : 0);
-      return seg;
+      const tlStart = timeCursor;
+      const tlEnd = timeCursor + dur;
+      const pxStart = Math.round(tlStart * zoomPxPerSec);
+      const pxEnd = Math.round(tlEnd * zoomPxPerSec);
+      const widthPx = Math.max(10, pxEnd - pxStart);
+      timeCursor = tlEnd;
+      return { idx, clip, tlStart, tlEnd, dur, pxStart, pxEnd, widthPx };
     });
-    const totalTrackPx = Math.max(pxCursor, 320);
+    const totalTrackPx = Math.max(Math.ceil(timeCursor * zoomPxPerSec), 320);
     return { segments, totalDuration: timeCursor, totalTrackPx };
   }, [clips, zoomPxPerSec]);
 
@@ -380,56 +275,53 @@ export function EditorPage() {
   const selectedClipIdxRef = useRef(selectedClipIdx);
   selectedClipIdxRef.current = selectedClipIdx;
 
-  // Build exact, pixel-aligned ruler marks:
-  // 1) Major labeled tick at EVERY clip's exact start second (+ final end second)
-  // 2) Sub-ticks inside each clip proportional to zoom (0.2s / 0.5s / 1.0s)
-  const rulerMarks = useMemo<RulerMark[]>(() => {
-    const marks: RulerMark[] = [];
-    const { segments } = layout;
-    if (segments.length === 0) return marks;
+  // Continuous Every-Second Ruler across the entire timeline!
+  const rulerTicks = useMemo<RulerTick[]>(() => {
+    const total = layout.totalDuration;
+    if (total <= 0) return [];
+    const ticks: RulerTick[] = [];
 
-    const subStep = zoomPxPerSec >= 165 ? 0.2 : zoomPxPerSec >= 90 ? 0.5 : 1.0;
-    let lastLabeledPx = -100;
-
-    segments.forEach((seg) => {
-      // Exact clip boundary start mark
-      const showStartLabel = seg.pxStart - lastLabeledPx >= 34;
-      marks.push({
-        key: `seg-${seg.idx}-start`,
-        px: seg.pxStart,
-        label: showStartLabel ? `${seg.tlStart.toFixed(1)}s` : '',
-        major: true,
-      });
-      if (showStartLabel) lastLabeledPx = seg.pxStart;
-
-      // Intermediate fine ticks inside the clip
-      const firstSub = Math.ceil((seg.tlStart + 0.001) / subStep) * subStep;
-      for (let t = firstSub; t < seg.tlEnd - 0.05; t += subStep) {
-        const ratio = seg.dur > 0 ? (t - seg.tlStart) / seg.dur : 0;
-        const px = Math.round(seg.pxStart + ratio * seg.widthPx);
-        if (px - seg.pxStart < 14 || seg.pxEnd - px < 14) continue;
-        const canLabel = px - lastLabeledPx >= 38 && seg.pxEnd - px >= 28;
-        marks.push({
-          key: `seg-${seg.idx}-sub-${t.toFixed(2)}`,
-          px,
-          label: canLabel ? `${t.toFixed(subStep < 1 ? 1 : 0)}s` : '',
-          major: false,
+    if (zoomPxPerSec >= 130) {
+      // Deep zoom: label every 0.5s, sub-ticks every 0.1s
+      const steps = Math.ceil(total * 10);
+      for (let i = 0; i <= steps; i += 1) {
+        const t = i / 10;
+        const isHalfSec = i % 5 === 0;
+        ticks.push({
+          key: `t-${i}`,
+          px: Math.round(t * zoomPxPerSec),
+          label: isHalfSec ? `${t.toFixed(1)}s` : '',
+          major: isHalfSec,
         });
-        if (canLabel) lastLabeledPx = px;
       }
-    });
-
-    // Exact end of final clip
-    const last = segments[segments.length - 1];
-    marks.push({
-      key: 'timeline-end',
-      px: last.pxEnd,
-      label: `${last.tlEnd.toFixed(1)}s`,
-      major: true,
-    });
-
-    return marks;
-  }, [layout, zoomPxPerSec]);
+    } else if (zoomPxPerSec >= 38) {
+      // Standard zoom: label EVERY SINGLE SECOND (0s, 1s, 2s, 3s, 4s...) + 0.5s sub-ticks
+      const steps = Math.ceil(total * 2);
+      for (let i = 0; i <= steps; i += 1) {
+        const t = i / 2;
+        const isWhole = i % 2 === 0;
+        ticks.push({
+          key: `t-${i}`,
+          px: Math.round(t * zoomPxPerSec),
+          label: isWhole ? `${Math.round(t)}s` : '',
+          major: isWhole,
+        });
+      }
+    } else {
+      // Zoomed far out: tick every 1s, label every 2s (prevents overlapping digits)
+      const maxSec = Math.ceil(total);
+      for (let s = 0; s <= maxSec; s += 1) {
+        const isEven = s % 2 === 0;
+        ticks.push({
+          key: `t-${s}`,
+          px: Math.round(s * zoomPxPerSec),
+          label: isEven ? `${s}s` : '',
+          major: isEven,
+        });
+      }
+    }
+    return ticks;
+  }, [layout.totalDuration, zoomPxPerSec]);
 
   // Measure Row 1 stage reactively
   useEffect(() => {
@@ -511,13 +403,58 @@ export function EditorPage() {
     };
   }, [flashPinchHud, hasEditorPlan, editorPlanQuery.isLoading]);
 
-  // Non-passive 2-finger pinch + trackpad pinch on Row 2 Timeline (anchored to midpoint!)
+  const dragReorderAtClientX = useCallback(
+    (clientX: number) => {
+      const sc = timelineScrollRef.current;
+      const curIdx = draggingClipIdxRef.current;
+      if (!sc || curIdx === null) return;
+      const rect = sc.getBoundingClientRect();
+
+      // Gentle edge auto-scroll when dragging near left/right edge of screen
+      if (clientX < rect.left + 44) {
+        sc.scrollLeft = Math.max(0, sc.scrollLeft - 10);
+      } else if (clientX > rect.right - 44) {
+        sc.scrollLeft = Math.min(sc.scrollWidth - sc.clientWidth, sc.scrollLeft + 10);
+      }
+
+      const contentX = clientX - rect.left + sc.scrollLeft - 12;
+      const segs = layoutRef.current.segments;
+      if (curIdx > 0) {
+        const prevSeg = segs[curIdx - 1];
+        if (contentX < prevSeg.pxStart + prevSeg.widthPx * 0.55) {
+          const movedTo = moveClip(curIdx, curIdx - 1);
+          if (movedTo !== null) {
+            draggingClipIdxRef.current = movedTo;
+            setDraggingClipIdx(movedTo);
+            return;
+          }
+        }
+      }
+      if (curIdx < segs.length - 1) {
+        const nextSeg = segs[curIdx + 1];
+        if (contentX > nextSeg.pxStart + nextSeg.widthPx * 0.45) {
+          const movedTo = moveClip(curIdx, curIdx + 1);
+          if (movedTo !== null) {
+            draggingClipIdxRef.current = movedTo;
+            setDraggingClipIdx(movedTo);
+          }
+        }
+      }
+    },
+    [moveClip]
+  );
+
+  // Non-passive 2-finger pinch on Row 2 Timeline (cancels any clip hold/drag immediately!)
   useEffect(() => {
     const el = timelineScrollRef.current;
     if (!el) return;
 
     const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length === 2) {
+      if (e.touches.length >= 2) {
+        // Pinch takes 100% priority over clip holding/dragging!
+        isTimelinePinchingRef.current = true;
+        cancelHoldAndDrag();
+
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         const rect = el.getBoundingClientRect();
@@ -537,8 +474,9 @@ export function EditorPage() {
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length === 2 && timelinePinchRef.current) {
+      if (e.touches.length >= 2 && timelinePinchRef.current) {
         e.preventDefault();
+        cancelHoldAndDrag();
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         const dist = Math.hypot(dx, dy);
@@ -554,12 +492,29 @@ export function EditorPage() {
         }
         userManualScrollUntilRef.current = Date.now() + 1400;
         flashTimelineZoomHud();
+      } else if (draggingClipIdxRef.current !== null && e.touches.length === 1) {
+        // In 2s-hold Drag Mode on mobile: lock scroll and slide clip straight left/right!
+        e.preventDefault();
+        dragReorderAtClientX(e.touches[0].clientX);
       }
     };
 
     const onTouchEnd = (e: TouchEvent) => {
       if (e.touches.length < 2) {
         timelinePinchRef.current = null;
+        if (e.touches.length === 0) {
+          if (draggingClipIdxRef.current !== null) {
+            const droppedIdx = draggingClipIdxRef.current;
+            cancelHoldAndDrag();
+            setTimeout(() => {
+              ignoreNextClipClickRef.current = false;
+              setSelectedClipIdx(droppedIdx);
+            }, 30);
+          }
+          setTimeout(() => {
+            isTimelinePinchingRef.current = false;
+          }, 120);
+        }
       }
     };
 
@@ -597,13 +552,15 @@ export function EditorPage() {
       el.removeEventListener('touchcancel', onTouchEnd);
       el.removeEventListener('wheel', onWheel);
     };
-  }, [flashTimelineZoomHud, hasEditorPlan, editorPlanQuery.isLoading, setZoomPxPerSec]);
-
-  // dnd-kit sensors (Mouse drag + Mobile Touch press-and-drag)
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } })
-  );
+  }, [
+    cancelHoldAndDrag,
+    dragReorderAtClientX,
+    flashTimelineZoomHud,
+    hasEditorPlan,
+    editorPlanQuery.isLoading,
+    setSelectedClipIdx,
+    setZoomPxPerSec,
+  ]);
 
   // ---- Dual-Layer Canvas Transition Helpers ----
   const clearSeekFallback = useCallback(() => {
@@ -812,40 +769,33 @@ export function EditorPage() {
     [captureOutgoingFrameToCanvas, clearSeekFallback, finishPendingSeek, hideTransitionCanvas]
   );
 
-  // Move playhead + exact timestamp chip + smoothly auto-scroll timeline along during playback!
-  const updatePlayheadPosition = useCallback(
-    (clipIdx: number, tlTime: number, autoFollow = false) => {
-      const playheadEl = playheadRef.current;
-      const seg = layoutRef.current.segments[clipIdx];
-      if (!playheadEl || !seg) return;
+  // Move linear playhead + exact second chip + smooth auto-scroll during playback
+  const updatePlayheadPosition = useCallback((tlTime: number, autoFollow = false) => {
+    const playheadEl = playheadRef.current;
+    if (!playheadEl) return;
 
-      const ratio = seg.dur > 0 ? Math.max(0, Math.min(1, (tlTime - seg.tlStart) / seg.dur)) : 0;
-      const px = seg.pxStart + ratio * seg.widthPx;
-      playheadEl.style.transform = `translateX(${px}px)`;
+    const px = Math.max(0, tlTime * zoomPxPerSecRef.current);
+    playheadEl.style.transform = `translateX(${px}px)`;
 
-      if (playheadLabelRef.current) {
-        playheadLabelRef.current.textContent = `${tlTime.toFixed(1)}s`;
-      }
+    if (playheadLabelRef.current) {
+      playheadLabelRef.current.textContent = `${tlTime.toFixed(1)}s`;
+    }
 
-      if (autoFollow && timelineScrollRef.current && Date.now() > userManualScrollUntilRef.current) {
-        const sc = timelineScrollRef.current;
-        const vw = sc.clientWidth;
-        const maxScroll = Math.max(0, sc.scrollWidth - vw);
-        if (maxScroll > 0) {
-          const targetScroll = Math.max(0, Math.min(maxScroll, px - vw * 0.38));
-          const diff = targetScroll - sc.scrollLeft;
-          if (Math.abs(diff) > 120) {
-            // Big jump (e.g. loop back to 0s or jumping clips): snap smoothly
-            sc.scrollLeft = targetScroll;
-          } else if (Math.abs(diff) > 1) {
-            // Silky frame-by-frame follow during playback
-            sc.scrollLeft += diff * 0.22;
-          }
+    if (autoFollow && timelineScrollRef.current && Date.now() > userManualScrollUntilRef.current) {
+      const sc = timelineScrollRef.current;
+      const vw = sc.clientWidth;
+      const maxScroll = Math.max(0, sc.scrollWidth - vw);
+      if (maxScroll > 0) {
+        const targetScroll = Math.max(0, Math.min(maxScroll, px - vw * 0.38));
+        const diff = targetScroll - sc.scrollLeft;
+        if (Math.abs(diff) > 120) {
+          sc.scrollLeft = targetScroll;
+        } else if (Math.abs(diff) > 1) {
+          sc.scrollLeft += diff * 0.22;
         }
       }
-    },
-    []
-  );
+    }
+  }, []);
 
   const stopPlayback = useCallback(() => {
     isPlayingRef.current = false;
@@ -885,7 +835,7 @@ export function EditorPage() {
       const elapsedInSeg = Math.max(0, (ct - seg.clip.start) / (seg.clip.speed || 1.0));
       const tlTime = Math.min(seg.tlEnd, seg.tlStart + elapsedInSeg);
       setCurrentTimelineTime(tlTime);
-      updatePlayheadPosition(curIdx, tlTime, true);
+      updatePlayheadPosition(tlTime, true);
 
       if (ct >= seg.clip.end - 0.05) {
         const nextIdx = seg.idx + 1;
@@ -895,7 +845,7 @@ export function EditorPage() {
           selectedClipIdxRef.current = nextIdx;
           setSelectedClipIdx(nextIdx);
           setCurrentTimelineTime(nextSeg.tlStart);
-          updatePlayheadPosition(nextIdx, nextSeg.tlStart, true);
+          updatePlayheadPosition(nextSeg.tlStart, true);
           videoRef.current.playbackRate = nextSeg.clip.speed || 1.0;
           performVideoSeek(nextSeg.clip.start, trKey);
         } else {
@@ -903,7 +853,7 @@ export function EditorPage() {
           selectedClipIdxRef.current = 0;
           setSelectedClipIdx(0);
           setCurrentTimelineTime(0);
-          updatePlayheadPosition(0, 0, true);
+          updatePlayheadPosition(0, true);
           return;
         }
       }
@@ -920,7 +870,7 @@ export function EditorPage() {
       selectedClipIdxRef.current = idx;
       setSelectedClipIdx(idx);
       setCurrentTimelineTime(seg.tlStart);
-      updatePlayheadPosition(idx, seg.tlStart, true);
+      updatePlayheadPosition(seg.tlStart, true);
 
       if (videoRef.current) {
         videoRef.current.playbackRate = seg.clip.speed || 1.0;
@@ -952,7 +902,7 @@ export function EditorPage() {
       selectedClipIdxRef.current = seg.idx;
       setSelectedClipIdx(seg.idx);
       setCurrentTimelineTime(clamped);
-      updatePlayheadPosition(seg.idx, clamped, autoPlay);
+      updatePlayheadPosition(clamped, autoPlay);
 
       const offsetInSeg = (clamped - seg.tlStart) * (seg.clip.speed || 1.0);
       const srcTime = Math.min(seg.clip.end - 0.02, seg.clip.start + offsetInSeg);
@@ -991,7 +941,7 @@ export function EditorPage() {
       const tlTime =
         segA.tlStart + Math.max(0, (preRollStart - segA.clip.start) / (segA.clip.speed || 1.0));
       setCurrentTimelineTime(tlTime);
-      updatePlayheadPosition(clipIdx, tlTime, true);
+      updatePlayheadPosition(tlTime, true);
       videoRef.current.playbackRate = segA.clip.speed || 1.0;
       isPlayingRef.current = true;
       setIsPlaying(true);
@@ -1005,17 +955,111 @@ export function EditorPage() {
     [performVideoSeek, setSelectedClipIdx, startLoop, stopPlayback, updatePlayheadPosition]
   );
 
-  // ---- Draggable Clip Edge Trim Handlers (ripple adjusts all following clips live!) ----
+  // ---- 2-Second Hold-to-Drag Mode (Zero conflict with 2-finger pinch or horizontal scroll!) ----
+  const handleClipPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, idx: number) => {
+      if (e.button !== 0 || isTimelinePinchingRef.current || trimDragRef.current) return;
+      cancelHoldAndDrag();
+
+      const pointerId = e.pointerId;
+      holdSessionRef.current = {
+        pointerId,
+        idx,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+      };
+
+      // Subtle progress indicator starts after 200ms so quick taps never flash
+      holdFeedbackTimerRef.current = setTimeout(() => {
+        if (
+          holdSessionRef.current?.pointerId === pointerId &&
+          !holdSessionRef.current.moved &&
+          !isTimelinePinchingRef.current
+        ) {
+          setHoldingClipIdx(idx);
+        }
+      }, HOLD_FEEDBACK_DELAY_MS);
+
+      // Automatically enter Drag Mode after holding still for 2.0 seconds!
+      holdActivateTimerRef.current = setTimeout(() => {
+        if (
+          holdSessionRef.current?.pointerId === pointerId &&
+          !holdSessionRef.current.moved &&
+          !isTimelinePinchingRef.current
+        ) {
+          stopPlayback();
+          setHoldingClipIdx(null);
+          draggingClipIdxRef.current = idx;
+          setDraggingClipIdx(idx);
+          selectedClipIdxRef.current = idx;
+          setSelectedClipIdx(idx);
+          ignoreNextClipClickRef.current = true;
+          if (typeof navigator !== 'undefined' && navigator.vibrate) {
+            navigator.vibrate(35);
+          }
+        }
+      }, HOLD_TO_DRAG_MS);
+
+      const onWindowMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        if (isTimelinePinchingRef.current) {
+          cleanup();
+          return;
+        }
+        const session = holdSessionRef.current;
+        if (!session) return;
+
+        // If STILL waiting for the 2-second hold: any movement > 10px cancels hold -> clean horizontal scroll!
+        if (draggingClipIdxRef.current === null) {
+          if (Math.hypot(ev.clientX - session.startX, ev.clientY - session.startY) > 10) {
+            session.moved = true;
+            cancelHoldAndDrag();
+          }
+          return;
+        }
+
+        // In Drag Mode: slide straight LEFT or RIGHT to reorder live!
+        dragReorderAtClientX(ev.clientX);
+      };
+
+      const cleanup = () => {
+        const droppedIdx = draggingClipIdxRef.current;
+        cancelHoldAndDrag();
+        window.removeEventListener('pointermove', onWindowMove);
+        window.removeEventListener('pointerup', onWindowUp);
+        window.removeEventListener('pointercancel', onWindowUp);
+        if (droppedIdx !== null) {
+          setTimeout(() => {
+            seekToClip(droppedIdx, false);
+            ignoreNextClipClickRef.current = false;
+          }, 30);
+        }
+      };
+
+      const onWindowUp = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        cleanup();
+      };
+
+      window.addEventListener('pointermove', onWindowMove);
+      window.addEventListener('pointerup', onWindowUp);
+      window.addEventListener('pointercancel', onWindowUp);
+    },
+    [cancelHoldAndDrag, dragReorderAtClientX, seekToClip, setSelectedClipIdx, stopPlayback]
+  );
+
+  // ---- Draggable Left/Right Clip Edge Trim Handles (live ripple!) ----
   const handleStartTrim = useCallback(
     (e: React.PointerEvent<HTMLDivElement>, idx: number, field: 'start' | 'end') => {
       e.stopPropagation();
       e.preventDefault();
+      cancelHoldAndDrag();
       const seg = layoutRef.current.segments[idx];
       if (!seg) return;
 
       stopPlayback();
       snapshotForTrim();
-      setTrimmingClipIdx(idx);
       trimDragRef.current = {
         idx,
         field,
@@ -1050,13 +1094,14 @@ export function EditorPage() {
                 1
               )}s`
             );
-            // Live scrub preview frame cleanly (throttled ~55ms)
             const now = Date.now();
             if (now - lastTrimScrubTsRef.current > 55 && videoRef.current) {
               lastTrimScrubTsRef.current = now;
               try {
                 videoRef.current.currentTime =
-                  drag.field === 'start' ? curClip.start : Math.max(curClip.start, curClip.end - 0.04);
+                  drag.field === 'start'
+                    ? curClip.start
+                    : Math.max(curClip.start, curClip.end - 0.04);
               } catch {}
             }
           }
@@ -1065,7 +1110,6 @@ export function EditorPage() {
 
       const onUp = () => {
         trimDragRef.current = null;
-        setTrimmingClipIdx(null);
         setTrimHudText(null);
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
@@ -1076,32 +1120,15 @@ export function EditorPage() {
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     },
-    [editorConfig?.proxyDuration, setClipEdgeLive, snapshotForTrim, stopPlayback]
+    [cancelHoldAndDrag, editorConfig?.proxyDuration, setClipEdgeLive, snapshotForTrim, stopPlayback]
   );
 
-  // Convert exact ruler click pixel X -> timeline seconds via deterministic segment bounds
+  // Linear ruler click: x -> exact second
   const handleRulerClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = Math.max(0, e.clientX - rect.left);
-    const { segments } = layoutRef.current;
-    if (segments.length === 0) return;
-
-    for (let i = 0; i < segments.length; i += 1) {
-      const seg = segments[i];
-      if (x <= seg.pxEnd) {
-        const clampedX = Math.max(seg.pxStart, Math.min(seg.pxEnd, x));
-        const ratio = seg.widthPx > 0 ? (clampedX - seg.pxStart) / seg.widthPx : 0;
-        syncVideoToTimelineTime(seg.tlStart + ratio * seg.dur, false);
-        return;
-      }
-      const nextSeg = segments[i + 1];
-      if (nextSeg && x < nextSeg.pxStart) {
-        syncVideoToTimelineTime(seg.tlEnd - 0.01, false);
-        return;
-      }
-    }
-    const last = segments[segments.length - 1];
-    syncVideoToTimelineTime(last.tlEnd - 0.02, false);
+    const targetSec = x / zoomPxPerSecRef.current;
+    syncVideoToTimelineTime(targetSec, false);
   };
 
   // Load clips whenever product or post changes
@@ -1112,6 +1139,7 @@ export function EditorPage() {
     loadedPlanKeyRef.current = planKey;
 
     stopPlayback();
+    cancelHoldAndDrag();
     const basePlan = editorConfig.plans[activePost.id];
     if (Array.isArray(activePost.editorClips) && activePost.editorClips.length > 0) {
       loadClips(activePost.editorClips, false);
@@ -1121,21 +1149,22 @@ export function EditorPage() {
       loadClips([], false);
     }
     setCurrentTimelineTime(0);
-  }, [activePost, activeProduct, editorConfig, loadClips, stopPlayback]);
+  }, [activePost, activeProduct, cancelHoldAndDrag, editorConfig, loadClips, stopPlayback]);
 
   // Keep playhead synced when zoom or clip widths change
   useEffect(() => {
-    updatePlayheadPosition(selectedClipIdx, currentTimelineTime, false);
-  }, [clips, currentTimelineTime, selectedClipIdx, updatePlayheadPosition, zoomPxPerSec]);
+    updatePlayheadPosition(currentTimelineTime, false);
+  }, [clips, currentTimelineTime, updatePlayheadPosition, zoomPxPerSec]);
 
   // Clean up on unmount
   useEffect(() => {
     return () => {
       stopPlayback();
+      cancelHoldAndDrag();
       if (pinchHudTimerRef.current) clearTimeout(pinchHudTimerRef.current);
       if (timelineZoomHudTimerRef.current) clearTimeout(timelineZoomHudTimerRef.current);
     };
-  }, [stopPlayback]);
+  }, [cancelHoldAndDrag, stopPlayback]);
 
   const proxyUrl = editorConfig?.proxyDriveFileId
     ? `/api/videos/stream/${encodeURIComponent(editorConfig.proxyDriveFileId)}`
@@ -1160,15 +1189,6 @@ export function EditorPage() {
   const handleStageClick = () => {
     if (ignoreNextStageTapRef.current) return;
     handleTogglePlay();
-  };
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-    const nextIdx = reorderClipsById(String(active.id), String(over.id));
-    if (nextIdx !== null) {
-      setTimeout(() => seekToClip(nextIdx, false), 0);
-    }
   };
 
   const handleSave = async () => {
@@ -1435,10 +1455,17 @@ export function EditorPage() {
               />
             </div>
 
-            {/* Live Edge-Trim HUD Pill */}
-            {trimHudText && (
-              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-amber-400 text-zinc-950 text-[11px] font-mono font-bold shadow-lg">
-                {trimHudText}
+            {/* Live Edge-Trim or Drag-Mode HUD Pill */}
+            {(trimHudText || draggingClipIdx !== null) && (
+              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-amber-400 text-zinc-950 text-[11px] font-mono font-bold shadow-lg inline-flex items-center gap-1.5 whitespace-nowrap">
+                {draggingClipIdx !== null ? (
+                  <>
+                    <MoveHorizontal className="w-3.5 h-3.5" />
+                    <span>Drag Mode · Slide left or right</span>
+                  </>
+                ) : (
+                  trimHudText
+                )}
               </div>
             )}
 
@@ -1453,11 +1480,11 @@ export function EditorPage() {
               </div>
             )}
 
-            {/* Subtle Play badge shown ONLY while paused & not actively trimming */}
+            {/* Subtle Play badge shown ONLY while paused & not trimming/dragging */}
             <div
               className={cn(
                 'pointer-events-none absolute inset-0 z-20 flex items-center justify-center transition-opacity duration-150',
-                isPlaying || trimHudText ? 'opacity-0' : 'opacity-100'
+                isPlaying || trimHudText || draggingClipIdx !== null ? 'opacity-0' : 'opacity-100'
               )}
             >
               <div className="w-14 h-14 rounded-full bg-black/50 border border-white/25 backdrop-blur-sm flex items-center justify-center text-white shadow-xl">
@@ -1466,16 +1493,16 @@ export function EditorPage() {
             </div>
           </div>
 
-          {/* ================= ROW 2: FIXED-HEIGHT TIMELINE DOCK ================= */}
+          {/* ================= ROW 2: FLUSH FIXED-HEIGHT TIMELINE DOCK (Zero bottom space) ================= */}
           <div className="shrink-0 border-t border-zinc-800/90 bg-zinc-950 flex flex-col">
             {/* Strip 1: Transport + Fit/Fill Toggle + Timeline Zoom */}
-            <div className="h-10 px-2.5 sm:px-4 border-b border-zinc-800/80 bg-zinc-900/85 flex items-center justify-between gap-2">
+            <div className="h-9 px-2.5 sm:px-4 border-b border-zinc-800/80 bg-zinc-900/85 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <button
                   type="button"
                   aria-label="Previous clip"
                   onClick={() => seekToClip(Math.max(0, selectedClipIdx - 1), isPlaying)}
-                  className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center shrink-0 transition-colors"
+                  className="w-7 h-6.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center shrink-0 transition-colors"
                 >
                   <SkipBack className="w-3.5 h-3.5" />
                 </button>
@@ -1483,7 +1510,7 @@ export function EditorPage() {
                   type="button"
                   aria-label={isPlaying ? 'Pause' : 'Play'}
                   onClick={handleTogglePlay}
-                  className="w-9 h-7 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 flex items-center justify-center shrink-0 transition-colors"
+                  className="w-8 h-6.5 rounded-md bg-amber-400 hover:bg-amber-300 text-zinc-950 flex items-center justify-center shrink-0 transition-colors"
                 >
                   {isPlaying ? (
                     <Pause className="w-3.5 h-3.5 fill-zinc-950" />
@@ -1497,17 +1524,13 @@ export function EditorPage() {
                   onClick={() =>
                     seekToClip(Math.min(clips.length - 1, selectedClipIdx + 1), isPlaying)
                   }
-                  className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center shrink-0 transition-colors"
+                  className="w-7 h-6.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center shrink-0 transition-colors"
                 >
                   <SkipForward className="w-3.5 h-3.5" />
                 </button>
 
                 <span className="text-[11px] font-mono tabular-nums text-zinc-200 truncate pl-1">
                   {fmtSec(currentTimelineTime)} / {fmtSec(layout.totalDuration)}
-                  <span className="hidden sm:inline text-zinc-500">
-                    {' '}
-                    · Clip {selectedClipIdx + 1}/{clips.length}
-                  </span>
                 </span>
               </div>
 
@@ -1519,7 +1542,7 @@ export function EditorPage() {
                     setPreviewFill((prev) => (prev > 0.5 ? 0 : 1));
                     flashPinchHud();
                   }}
-                  className="inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] font-medium text-zinc-200 transition-colors"
+                  className="inline-flex items-center gap-1 h-6.5 px-2 rounded-md bg-zinc-800 hover:bg-zinc-700 text-[11px] font-medium text-zinc-200 transition-colors"
                 >
                   {previewFill > 0.5 ? (
                     <>
@@ -1538,7 +1561,7 @@ export function EditorPage() {
                   type="button"
                   aria-label={isMuted ? 'Unmute' : 'Mute'}
                   onClick={() => setIsMuted(!isMuted)}
-                  className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center transition-colors"
+                  className="w-7 h-6.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center transition-colors"
                 >
                   {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                 </button>
@@ -1552,7 +1575,7 @@ export function EditorPage() {
                     setZoomPxPerSec(zoomPxPerSec - 20);
                     flashTimelineZoomHud();
                   }}
-                  className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center"
+                  className="w-7 h-6.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
                 </button>
@@ -1574,62 +1597,63 @@ export function EditorPage() {
                     setZoomPxPerSec(zoomPxPerSec + 20);
                     flashTimelineZoomHud();
                   }}
-                  className="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center"
+                  className="w-7 h-6.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center justify-center"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
 
-            {/* Strip 2: Exact Pixel-Aligned Ruler + Playhead + Draggable/Trimmable Clips */}
+            {/* Strip 2: Continuous Every-Second Ruler + Playhead + Flush Clips + Floating Seam Transitions */}
             <div className="relative">
               {showTimelineZoomHud && (
-                <div className="pointer-events-none absolute top-1.5 right-3 z-30 px-2 py-0.5 rounded-full bg-black/85 border border-zinc-700 text-[10px] font-mono text-amber-300 backdrop-blur-sm">
+                <div className="pointer-events-none absolute top-1 right-3 z-40 px-2 py-0.5 rounded-full bg-black/85 border border-zinc-700 text-[10px] font-mono text-amber-300 backdrop-blur-sm">
                   Zoom {Math.round((zoomPxPerSec / 68) * 100)}%
                 </div>
               )}
 
               <div
                 ref={timelineScrollRef}
-                className="relative overflow-x-auto overflow-y-hidden px-3 sm:px-4 pt-2 pb-2.5 studio-scrollbar"
+                className="relative overflow-x-auto overflow-y-hidden px-3 py-1.5 no-scrollbar"
+                style={{
+                  touchAction: draggingClipIdx !== null ? 'none' : 'pan-x',
+                }}
               >
-                <div className="relative min-w-max pr-10">
-                  {/* Exact Pixel-Aligned Time Ruler */}
+                <div
+                  className="relative min-w-max pr-8"
+                  style={{ width: `${layout.totalTrackPx + 32}px` }}
+                >
+                  {/* Continuous Linear Every-Second Ruler */}
                   <div
                     style={{ width: `${layout.totalTrackPx}px` }}
                     onClick={handleRulerClick}
                     className="relative h-5 border-b border-zinc-800 mb-1.5 cursor-pointer select-none"
                   >
-                    {rulerMarks.map((mark) => (
+                    {rulerTicks.map((tick) => (
                       <div
-                        key={mark.key}
-                        style={{ left: `${mark.px}px` }}
+                        key={tick.key}
+                        style={{ left: `${tick.px}px` }}
                         className="absolute top-0 bottom-0 flex flex-col justify-end pointer-events-none"
                       >
-                        {mark.label && (
-                          <span
-                            className={cn(
-                              'text-[9px] font-mono leading-none pl-1 whitespace-nowrap',
-                              mark.major ? 'text-zinc-200 font-semibold' : 'text-zinc-500'
-                            )}
-                          >
-                            {mark.label}
+                        {tick.label && (
+                          <span className="text-[9px] font-mono text-zinc-400 leading-none pl-1 whitespace-nowrap">
+                            {tick.label}
                           </span>
                         )}
                         <span
                           className={cn(
                             'w-px mt-0.5',
-                            mark.major ? 'h-2 bg-amber-400/80' : 'h-1.5 bg-zinc-700'
+                            tick.major ? 'h-2 bg-zinc-500' : 'h-1 bg-zinc-700'
                           )}
                         />
                       </div>
                     ))}
                   </div>
 
-                  {/* Playhead with Live Timestamp Pill */}
+                  {/* Linear Playhead with Live Timestamp Chip */}
                   <div
                     ref={playheadRef}
-                    className="pointer-events-none absolute top-0 bottom-0 left-0 z-30 w-0.5 bg-amber-400"
+                    className="pointer-events-none absolute top-0 bottom-0 left-0 z-40 w-0.5 bg-amber-400"
                     style={{ transform: 'translateX(0px)' }}
                   >
                     <span
@@ -1640,76 +1664,165 @@ export function EditorPage() {
                     </span>
                   </div>
 
-                  {/* Sortable + Edge-Trimmable Clips + Between-Clip Transition Buttons */}
-                  <DndContext
-                    sensors={sensors}
-                    collisionDetection={closestCenter}
-                    onDragEnd={handleDragEnd}
+                  {/* Flush Clip Track + Floating Transition Buttons Positioned Right on the Seams */}
+                  <div
+                    className="relative h-[74px] flex items-center"
+                    style={{ width: `${layout.totalTrackPx}px` }}
                   >
-                    <SortableContext
-                      items={clips.map((c) => c.id)}
-                      strategy={horizontalListSortingStrategy}
-                    >
-                      <div className="flex items-center gap-1.5 py-0.5">
-                        {layout.segments.map((seg, idx) => {
-                          const trMeta = getTransitionMeta(seg.clip.transitionAfter);
+                    {layout.segments.map((seg, idx) => {
+                      const isSelected = idx === selectedClipIdx;
+                      const isDragging = idx === draggingClipIdx;
+                      const isHolding = idx === holdingClipIdx;
 
-                          return (
-                            <React.Fragment key={seg.clip.id}>
-                              <SortableClipBlock
-                                seg={seg}
-                                isSelected={idx === selectedClipIdx}
-                                isTrimmingThis={trimmingClipIdx === idx}
-                                onSelect={() => {
-                                  setActiveTransitionIdx(null);
-                                  seekToClip(idx, false);
-                                }}
-                                onStartTrim={handleStartTrim}
-                              />
+                      return (
+                        <div
+                          key={seg.clip.id}
+                          style={{
+                            width: `${seg.widthPx}px`,
+                            WebkitTouchCallout: 'none',
+                            WebkitUserSelect: 'none',
+                          }}
+                          onContextMenu={(e) => e.preventDefault()}
+                          onPointerDown={(e) => handleClipPointerDown(e, idx)}
+                          onClick={() => {
+                            if (ignoreNextClipClickRef.current) return;
+                            setActiveTransitionIdx(null);
+                            seekToClip(idx, false);
+                          }}
+                          className={cn(
+                            'relative h-full bg-zinc-900 overflow-hidden shrink-0 select-none border-y border-r border-zinc-950 first:border-l first:rounded-l-xl last:rounded-r-xl transition-transform',
+                            isDragging
+                              ? 'z-30 scale-[1.05] rounded-xl ring-2 ring-white border-amber-400 shadow-2xl cursor-grabbing'
+                              : isSelected
+                              ? 'z-10 ring-2 ring-amber-400 border-amber-400 rounded-lg'
+                              : 'hover:brightness-110 cursor-pointer'
+                          )}
+                        >
+                          {seg.clip.thumbUrl && (
+                            <img
+                              src={seg.clip.thumbUrl}
+                              alt={seg.clip.label}
+                              draggable={false}
+                              className="absolute inset-0 w-full h-full object-cover opacity-55 pointer-events-none"
+                            />
+                          )}
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/45 pointer-events-none" />
 
-                              {idx < layout.segments.length - 1 && (
-                                <button
-                                  type="button"
-                                  title={`Transition after clip #${idx + 1}: ${trMeta.label}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setActiveTransitionIdx(
-                                      activeTransitionIdx === idx ? null : idx
-                                    );
-                                  }}
-                                  className={cn(
-                                    'shrink-0 w-9 h-10 px-1 rounded-lg border flex flex-col items-center justify-center gap-0.5 text-[9px] font-semibold transition-transform hover:scale-105',
-                                    trMeta.badgeClass,
-                                    activeTransitionIdx === idx && 'ring-2 ring-white'
-                                  )}
-                                >
-                                  <Wand2 className="w-3 h-3" />
-                                  <span className="leading-none truncate max-w-full">
-                                    {trMeta.short}
-                                  </span>
-                                </button>
+                          {/* 2-Second Hold-to-Drag Progress Bar */}
+                          {isHolding && (
+                            <div className="absolute top-0 left-0 right-0 h-1 bg-black/50 z-30 pointer-events-none">
+                              <div className="h-full bg-amber-400 animate-hold-drag" />
+                            </div>
+                          )}
+
+                          {/* Clip Info */}
+                          <div
+                            className={cn(
+                              'relative z-10 h-full py-1.5 flex flex-col justify-between pointer-events-none',
+                              isSelected ? 'px-4' : 'px-1.5'
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              {seg.widthPx >= 42 && (
+                                <span className="px-1 py-0.5 rounded bg-black/70 text-[9px] font-bold text-zinc-100 leading-none">
+                                  #{idx + 1}
+                                </span>
                               )}
-                            </React.Fragment>
-                          );
-                        })}
-                      </div>
-                    </SortableContext>
-                  </DndContext>
+                              {seg.widthPx >= 58 && (
+                                <span className="px-1 py-0.5 rounded bg-black/70 text-[9px] font-mono text-amber-300 leading-none">
+                                  {seg.clip.speed}x
+                                </span>
+                              )}
+                            </div>
+
+                            {seg.widthPx >= 46 && (
+                              <div className="space-y-0.5">
+                                <p className="text-[10px] font-medium text-zinc-100 truncate leading-tight">
+                                  {seg.clip.label}
+                                </p>
+                                <p className="text-[9px] font-mono text-zinc-300 leading-none truncate">
+                                  {seg.dur.toFixed(1)}s
+                                </p>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Draggable Left & Right Edge Trim Handles on Selected Clip */}
+                          {isSelected && !isDragging && (
+                            <>
+                              <div
+                                role="slider"
+                                aria-label={`Trim clip #${idx + 1} start`}
+                                title="Drag to trim clip start"
+                                onPointerDown={(e) => handleStartTrim(e, idx, 'start')}
+                                onTouchStart={(e) => e.stopPropagation()}
+                                onClick={(e) => e.stopPropagation()}
+                                style={{ touchAction: 'none' }}
+                                className="absolute left-0 top-0 bottom-0 w-3.5 z-20 bg-amber-400 hover:bg-amber-300 cursor-ew-resize flex items-center justify-center"
+                              >
+                                <span className="w-0.5 h-5 rounded-full bg-zinc-950/80" />
+                              </div>
+                              <div
+                                role="slider"
+                                aria-label={`Trim clip #${idx + 1} end`}
+                                title="Drag to trim clip end"
+                                onPointerDown={(e) => handleStartTrim(e, idx, 'end')}
+                                onTouchStart={(e) => e.stopPropagation()}
+                                onClick={(e) => e.stopPropagation()}
+                                style={{ touchAction: 'none' }}
+                                className="absolute right-0 top-0 bottom-0 w-3.5 z-20 bg-amber-400 hover:bg-amber-300 cursor-ew-resize flex items-center justify-center"
+                              >
+                                <span className="w-0.5 h-5 rounded-full bg-zinc-950/80" />
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {/* Floating Compact Transition Buttons Anchored Directly on Each Seam (0px layout space!) */}
+                    {draggingClipIdx === null &&
+                      layout.segments.slice(0, -1).map((seg, idx) => {
+                        const trMeta = getTransitionMeta(seg.clip.transitionAfter);
+                        const isCustom = seg.clip.transitionAfter !== 'cut';
+                        const isOpen = activeTransitionIdx === idx;
+                        return (
+                          <button
+                            key={`tr-${seg.clip.id}`}
+                            type="button"
+                            title={`Transition #${idx + 1} → #${idx + 2}: ${trMeta.label}`}
+                            style={{ left: `${seg.pxEnd}px` }}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onTouchStart={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveTransitionIdx(isOpen ? null : idx);
+                            }}
+                            className={cn(
+                              'absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-[22px] h-[22px] rounded-md border flex items-center justify-center shadow-md transition-transform hover:scale-110',
+                              isCustom
+                                ? trMeta.badgeClass
+                                : 'bg-zinc-950/90 border-zinc-600 text-zinc-300 hover:border-amber-400 hover:text-amber-300',
+                              isOpen && 'ring-2 ring-white scale-110'
+                            )}
+                          >
+                            {isCustom ? (
+                              <Wand2 className="w-3 h-3" />
+                            ) : (
+                              <span className="w-2 h-0.5 rounded-full bg-current" />
+                            )}
+                          </button>
+                        );
+                      })}
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Strip 3: Fixed-Height Contextual Bottom Bar */}
-            <div className="h-12 px-2.5 sm:px-4 border-t border-zinc-800/80 bg-zinc-900/75 flex items-center overflow-x-auto no-scrollbar">
+            {/* Strip 3: Flush Bottom Contextual Tool Bar (No Clip # label, zero extra space below) */}
+            <div className="h-11 px-2.5 sm:px-4 border-t border-zinc-800/80 bg-zinc-900/80 flex items-center overflow-x-auto no-scrollbar">
               {activeTransitionIdx !== null && activeTransitionClip ? (
                 <div className="flex items-center gap-1.5 min-w-max">
-                  <span className="text-[11px] font-semibold text-amber-300 flex items-center gap-1 pr-1 shrink-0">
-                    <Wand2 className="w-3.5 h-3.5" />
-                    <span>
-                      #{activeTransitionIdx + 1}→#{activeTransitionIdx + 2}
-                    </span>
-                  </span>
-
                   <Button
                     variant="outline"
                     size="xs"
@@ -1767,10 +1880,6 @@ export function EditorPage() {
                 </div>
               ) : selectedClip ? (
                 <div className="flex items-center gap-2 min-w-max">
-                  <span className="text-[11px] font-semibold text-zinc-200 shrink-0">
-                    Clip #{selectedClipIdx + 1}
-                  </span>
-
                   <div className="flex items-center gap-1 shrink-0">
                     <Button
                       variant="secondary"
