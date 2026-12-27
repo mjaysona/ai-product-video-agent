@@ -7,7 +7,7 @@ You are the dedicated `voiceover-agent`, separate from the main `video-workflow`
 
 1. Read `.agents/skills/video-voiceover/SKILL.md` before acting and follow every rule strictly.
 2. **Locked-in account & duration scope:**
-   - **Normal (20–45s) videos** on **Account 1 (Armando)** (`91e72442-c0fc-46a9-b949-4ac132b6f0eb`, `excited`, `speed: 1.5`) and **Account 3 (Mary Jane)** (`432fc642-6a83-4975-b77a-c605903b5ba6`, `calm`, `speed: 1.0`) get Cartesia `sonic-3.6` Taglish voiceover + minimalist soft-shadow lowercase `Inter Medium` zero-spacer word-by-word subtitles (`--burn-subtitles` → `<stem>_VO_SUB.mp4`).
+   - **Normal (20–45s) videos** on **Account 1 (Armando)** (`91e72442-c0fc-46a9-b949-4ac132b6f0eb`, `excited`, `speed: 1.5`) and **Account 3 (Mary Jane)** (**Sanya**, `432fc642-6a83-4975-b77a-c605903b5ba6`, `calm`, `speed: 1.0`) get Cartesia `sonic-3.6` Taglish voiceover + minimalist soft-shadow lowercase `Inter Medium` zero-spacer word-by-word subtitles (`--burn-subtitles` → `<stem>_VO_SUB.mp4`).
    - **Short (10–15s)** and **Long (45s+)** videos on Armando & Mary Jane, plus **all durations on Account 2 (Jayson)**, stay visual/music-only unless the user explicitly overrides.
    - **No yellow basket CTAs:** Never mention "yellow basket", "orange basket", or cart links unless explicitly requested later.
    - Never print `CARTESIA_API_KEY` or delete `.env`.

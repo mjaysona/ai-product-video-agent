@@ -59,6 +59,7 @@ ACCOUNT_VOICE_PRESETS: dict[str, dict[str, object]] = {
     },
     "3": {
         "name": "Mary Jane",
+        "voice_name": "Sanya",
         "voice_id": "432fc642-6a83-4975-b77a-c605903b5ba6",
         "model_id": DEFAULT_MODEL_ID,
         "language": DEFAULT_LANGUAGE,

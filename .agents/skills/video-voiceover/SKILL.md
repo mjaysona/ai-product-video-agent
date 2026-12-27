@@ -17,7 +17,7 @@ This skill belongs to the dedicated `voiceover-agent`.
 
 - **Locked-in Cartesia `sonic-3.6` (`tl`) Presets** (built into `generate_voiceover.py` — overridable via CLI or `.env`):
   - **Account 1 — Armando:** `voice_id = 91e72442-c0fc-46a9-b949-4ac132b6f0eb`, `emotion = excited`, `speed = 1.5`, `volume = 1.0`, calibrated rate `~16.0 chars/sec`.
-  - **Account 3 — Mary Jane:** `voice_id = 432fc642-6a83-4975-b77a-c605903b5ba6`, `emotion = calm`, `speed = 1.0`, `volume = 1.0`, calibrated rate `~13.3 chars/sec`.
+  - **Account 3 — Mary Jane:** **Sanya** (`voice_id = 432fc642-6a83-4975-b77a-c605903b5ba6`), `emotion = calm`, `speed = 1.0`, `volume = 1.0`, calibrated rate `~13.3 chars/sec`.
 - **Required inputs:**
   - Rendered Normal-tier MP4 (`20–45s`) and its `final-video-analysis.json` (or `edit_plan.json` + `scene-analysis.json`).
   - `CARTESIA_API_KEY` in environment or `.env` (NEVER print tokens or secrets; if missing in a remote chat, prompt securely via `<credential-card>` or Project Settings → Environment).
