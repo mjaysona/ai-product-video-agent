@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -37,8 +38,35 @@ DEFAULT_SAMPLE_RATE = 44100
 DEFAULT_SPEED = 1.0
 DEFAULT_VOLUME = 1.0
 DEFAULT_LEAD_IN_SEC = 0.25
-DEFAULT_TAIL_MARGIN_SEC = 0.30
+DEFAULT_TAIL_MARGIN_SEC = 0.55
+DEFAULT_BUDGET_TAIL_SEC = 1.50
 MAX_ATEMPO_FIT = 1.15
+MAX_RESCUE_ATEMPO = 1.06
+DEFAULT_CACHE_DIR = Path("temp/cartesia_cache")
+
+# Locked-in per-account Cartesia defaults (Normal 20-45s videos for Armando & Mary Jane; Jayson stays visual-only)
+ACCOUNT_VOICE_PRESETS: dict[str, dict[str, object]] = {
+    "1": {
+        "name": "Armando",
+        "voice_id": "91e72442-c0fc-46a9-b949-4ac132b6f0eb",
+        "model_id": DEFAULT_MODEL_ID,
+        "language": DEFAULT_LANGUAGE,
+        "speed": 1.5,
+        "volume": 1.0,
+        "emotion": "excited",
+        "chars_per_sec": 16.0,
+    },
+    "3": {
+        "name": "Mary Jane",
+        "voice_id": "432fc642-6a83-4975-b77a-c605903b5ba6",
+        "model_id": DEFAULT_MODEL_ID,
+        "language": DEFAULT_LANGUAGE,
+        "speed": 1.0,
+        "volume": 1.0,
+        "emotion": "calm",
+        "chars_per_sec": 13.3,
+    },
+}
 
 
 def load_env_file(env_path: Path) -> None:
@@ -72,15 +100,60 @@ def _find_binary(name: str) -> str:
     raise FileNotFoundError(f"Required binary not found on PATH: {name}")
 
 
+def get_account_preset(account: str | None) -> dict[str, object]:
+    """Return locked-in Cartesia preset for an account slot (if configured)."""
+    if not account:
+        return {}
+    return dict(ACCOUNT_VOICE_PRESETS.get(str(account).strip(), {}))
+
+
 def resolve_voice_id(account: str | None, explicit_voice_id: str | None = None) -> str:
-    """Resolve Cartesia voice ID from CLI flag or per-account .env variable."""
+    """Resolve Cartesia voice ID: CLI flag > per-account .env > built-in account preset > generic .env."""
     if explicit_voice_id and explicit_voice_id.strip():
         return explicit_voice_id.strip()
     if account:
         acct_key = f"CARTESIA_VOICE_ID_{account.strip().upper()}"
         if os.environ.get(acct_key, "").strip():
             return os.environ[acct_key].strip()
+        preset_vid = str(get_account_preset(account).get("voice_id") or "").strip()
+        if preset_vid:
+            return preset_vid
     return os.environ.get("CARTESIA_VOICE_ID", "").strip()
+
+
+def resolve_account_defaults(
+    account: str | None,
+    *,
+    speed: float | None = None,
+    volume: float | None = None,
+    emotion: str | None = None,
+) -> dict[str, object]:
+    """Resolve effective speed, volume, emotion, and calibrated chars_per_sec for an account."""
+    preset = get_account_preset(account)
+    eff_speed = float(speed) if speed is not None else float(preset.get("speed", DEFAULT_SPEED))
+    eff_volume = float(volume) if volume is not None else float(preset.get("volume", DEFAULT_VOLUME))
+    eff_emotion = emotion if emotion is not None else (str(preset["emotion"]) if preset.get("emotion") else None)
+    clamped = clamp_generation_config(speed=eff_speed, volume=eff_volume)
+    if "chars_per_sec" in preset and speed is None and emotion is None:
+        cps = float(preset["chars_per_sec"])
+    else:
+        cps = estimate_chars_per_sec(clamped["speed"], eff_emotion)
+    return {
+        "speed": clamped["speed"],
+        "volume": clamped["volume"],
+        "emotion": eff_emotion,
+        "chars_per_sec": cps,
+    }
+
+
+def estimate_chars_per_sec(speed: float = DEFAULT_SPEED, emotion: str | None = None) -> float:
+    """Calibrated Cartesia Sonic-3.6 Taglish speaking rate in characters/sec (including natural pauses)."""
+    base = 13.3 + max(0.0, float(speed) - 1.0) * 5.0
+    if emotion and emotion.strip().lower() == "excited":
+        base += 0.3
+    elif emotion and emotion.strip().lower() == "calm":
+        base -= 0.2
+    return round(max(9.0, min(20.0, base)), 2)
 
 
 def resolve_api_key(explicit_api_key: str | None = None) -> str:
@@ -412,6 +485,36 @@ def write_word_ass(
     return ass_path
 
 
+def compute_tts_cache_key(
+    *,
+    model_id: str,
+    voice_id: str,
+    language: str,
+    speed: float,
+    volume: float,
+    emotion: str | None,
+    transcript: str,
+    with_timestamps: bool,
+) -> str:
+    """Stable short hash for caching synthesized beat WAV + word timestamps."""
+    clamped = clamp_generation_config(speed=speed, volume=volume)
+    raw = json.dumps(
+        {
+            "model_id": (model_id or DEFAULT_MODEL_ID).strip(),
+            "voice_id": voice_id.strip(),
+            "language": (language or "").strip(),
+            "speed": clamped["speed"],
+            "volume": clamped["volume"],
+            "emotion": (emotion or "").strip(),
+            "transcript": " ".join(transcript.strip().split()),
+            "with_timestamps": bool(with_timestamps),
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
 def synthesize_tts_wav(
     transcript: str,
     voice_id: str,
@@ -425,10 +528,41 @@ def synthesize_tts_wav(
     volume: float = DEFAULT_VOLUME,
     emotion: str | None = None,
     with_timestamps: bool = False,
+    cache_dir: Path | None = None,
     api_version: str = DEFAULT_API_VERSION,
     timeout: float = 60.0,
 ) -> dict:
-    """Synthesize speech via Cartesia (/tts/bytes or /tts/sse for word timestamps) and save WAV."""
+    """Synthesize speech via Cartesia (/tts/bytes or /tts/sse for word timestamps) with optional local beat cache."""
+    cache_key = compute_tts_cache_key(
+        model_id=model_id,
+        voice_id=voice_id,
+        language=language,
+        speed=speed,
+        volume=volume,
+        emotion=emotion,
+        transcript=transcript,
+        with_timestamps=with_timestamps,
+    )
+    if cache_dir is not None:
+        cached_wav = cache_dir / f"{cache_key}.wav"
+        cached_meta = cache_dir / f"{cache_key}.json"
+        if cached_wav.exists() and cached_meta.exists():
+            try:
+                meta = json.loads(cached_meta.read_text(encoding="utf-8"))
+                output_wav.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cached_wav, output_wav)
+                return {
+                    "wav_path": str(output_wav),
+                    "characters": len(transcript.strip()),
+                    "estimated_credits": 0,
+                    "cached": True,
+                    "cache_key": cache_key,
+                    "duration_sec": round(float(meta.get("duration_sec") or probe_wav_duration(output_wav)), 3),
+                    "word_cues": meta.get("word_cues") or [],
+                }
+            except Exception:
+                pass
+
     payload = build_tts_payload(
         transcript,
         voice_id,
@@ -471,10 +605,28 @@ def synthesize_tts_wav(
     if with_timestamps and not word_cues:
         word_cues = distribute_words_fallback(transcript, dur_sec)
 
+    if cache_dir is not None:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(output_wav, cache_dir / f"{cache_key}.wav")
+        (cache_dir / f"{cache_key}.json").write_text(
+            json.dumps(
+                {
+                    "cache_key": cache_key,
+                    "duration_sec": round(dur_sec, 3),
+                    "word_cues": word_cues,
+                },
+                indent=2,
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
     return {
         "wav_path": str(output_wav),
         "characters": len(transcript.strip()),
         "estimated_credits": len(transcript.strip()),
+        "cached": False,
+        "cache_key": cache_key,
         "duration_sec": round(dur_sec, 3),
         "word_cues": word_cues,
     }
@@ -507,30 +659,111 @@ def probe_video_duration(video_path: Path) -> float:
     return float(out)
 
 
-def estimate_script_budget(text: str, video_duration_sec: float | None = None) -> dict:
-    """Estimate credit cost and spoken duration (~2.5 words/sec for conversational Taglish)."""
+def estimate_script_budget(
+    text: str,
+    video_duration_sec: float | None = None,
+    *,
+    speed: float = DEFAULT_SPEED,
+    emotion: str | None = None,
+    chars_per_sec: float | None = None,
+) -> dict:
+    """Estimate credit cost and spoken duration using calibrated character rate (aiming 1.5s before video end)."""
     cleaned = " ".join(text.split())
     words = len(cleaned.split()) if cleaned else 0
     chars = len(cleaned)
-    est_sec = round(words / 2.5, 2) if words else 0.0
+    cps = float(chars_per_sec) if chars_per_sec and chars_per_sec > 0 else estimate_chars_per_sec(speed, emotion)
+    est_sec = round(chars / cps, 2) if chars else 0.0
     fits = True
+    recommended_max_chars = None
     recommended_max_words = None
+    target_end_sec = None
     if video_duration_sec is not None and video_duration_sec > 0:
-        usable = max(1.0, video_duration_sec - DEFAULT_LEAD_IN_SEC - DEFAULT_TAIL_MARGIN_SEC)
-        recommended_max_words = max(5, int(usable * 2.6))
-        fits = est_sec <= usable * 1.12
+        target_end_sec = round(max(1.0, video_duration_sec - DEFAULT_BUDGET_TAIL_SEC), 2)
+        usable = max(1.0, target_end_sec - DEFAULT_LEAD_IN_SEC)
+        recommended_max_chars = max(30, int(usable * cps))
+        recommended_max_words = max(5, int(recommended_max_chars / 6.0))
+        fits = est_sec <= usable
     return {
         "words": words,
         "characters": chars,
+        "chars_per_sec": cps,
         "estimated_credits": chars,
         "estimated_duration_sec": est_sec,
         "video_duration_sec": round(video_duration_sec, 3) if video_duration_sec else None,
+        "target_end_sec": target_end_sec,
+        "recommended_max_chars": recommended_max_chars,
         "recommended_max_words": recommended_max_words,
         "fits_comfortably": fits,
     }
 
 
-def parse_segments_spec(raw: object) -> list[dict]:
+def estimate_segments_budget(
+    segments: list[dict],
+    video_duration_sec: float | None = None,
+    *,
+    chars_per_sec: float | None = None,
+) -> dict:
+    """Simulate per-beat placement BEFORE calling Cartesia (0 credits) to catch overflowing beats early."""
+    beat_checks: list[dict] = []
+    cursor_sec = 0.0
+    total_chars = 0
+    total_words = 0
+    overflow_beats: list[int] = []
+
+    for idx, seg in enumerate(segments):
+        cleaned = " ".join(str(seg["text"]).split())
+        chars = len(cleaned)
+        words = len(cleaned.split()) if cleaned else 0
+        total_chars += chars
+        total_words += words
+        cps = float(chars_per_sec) if chars_per_sec and chars_per_sec > 0 else estimate_chars_per_sec(
+            seg.get("speed", DEFAULT_SPEED), seg.get("emotion")
+        )
+        est_dur = round(chars / cps, 2) if chars else 0.0
+        req_start = float(seg.get("start_sec", 0.0))
+        proj_start = round(max(req_start, cursor_sec), 2)
+        proj_end = round(proj_start + est_dur, 2)
+        next_req = float(segments[idx + 1]["start_sec"]) if idx + 1 < len(segments) else (
+            max(proj_start + 1.0, video_duration_sec - DEFAULT_BUDGET_TAIL_SEC) if video_duration_sec else None
+        )
+        pushes_next = (next_req is not None) and (proj_end + 0.08 > next_req)
+        if pushes_next:
+            overflow_beats.append(int(seg["index"]))
+        beat_checks.append(
+            {
+                "index": seg["index"],
+                "requested_start_sec": round(req_start, 2),
+                "projected_start_sec": proj_start,
+                "projected_end_sec": proj_end,
+                "estimated_duration_sec": est_dur,
+                "characters": chars,
+                "pushes_next_beat": pushes_next,
+            }
+        )
+        cursor_sec = proj_end + 0.08
+
+    projected_end = beat_checks[-1]["projected_end_sec"] if beat_checks else 0.0
+    target_end = round(max(1.0, video_duration_sec - DEFAULT_BUDGET_TAIL_SEC), 2) if video_duration_sec else None
+    fits = (target_end is None) or (projected_end <= target_end)
+    return {
+        "words": total_words,
+        "characters": total_chars,
+        "estimated_credits": total_chars,
+        "projected_end_sec": projected_end,
+        "video_duration_sec": round(video_duration_sec, 3) if video_duration_sec else None,
+        "target_end_sec": target_end,
+        "fits_comfortably": fits,
+        "overflow_beats": overflow_beats,
+        "beats": beat_checks,
+    }
+
+
+def parse_segments_spec(
+    raw: object,
+    *,
+    default_speed: float = DEFAULT_SPEED,
+    default_emotion: str | None = None,
+) -> list[dict]:
     """Validate and normalize scene-timed voiceover segments JSON."""
     items = raw.get("segments", raw) if isinstance(raw, dict) else raw
     if not isinstance(items, list) or not items:
@@ -543,8 +776,8 @@ def parse_segments_spec(raw: object) -> list[dict]:
         if not text:
             raise ValueError(f"Segment #{idx} is missing non-empty 'text'.")
         start_sec = max(0.0, float(item.get("start_sec", 0.0)))
-        speed = float(item.get("speed", DEFAULT_SPEED))
-        emotion = item.get("emotion")
+        speed = float(item.get("speed", default_speed))
+        emotion = item.get("emotion", default_emotion)
         normalized.append(
             {
                 "index": idx,
@@ -564,21 +797,55 @@ def build_timeline_audio_mix(
     *,
     total_duration_sec: float | None = None,
     normalize_lufs: bool = True,
+    end_buffer_sec: float = DEFAULT_TAIL_MARGIN_SEC,
+    max_rescue_atempo: float = MAX_RESCUE_ATEMPO,
+    max_early_pull_sec: float = 0.35,
 ) -> tuple[Path, list[dict]]:
-    """Arrange timed segment WAVs on a clean 48kHz stereo track without overlapping speech."""
+    """Arrange timed segment WAVs on a clean 48kHz stereo track without overlapping or cutting off the ending.
+
+    If the last beat would land past `total_duration_sec - end_buffer_sec`:
+    1) Gently pull beats earlier (up to `max_early_pull_sec` before requested_start) to close wasted gaps.
+    2) If still over, apply a tiny synced `atempo` (capped at `max_rescue_atempo`, default 1.06x) and record
+       `rescue_atempo` on each placed segment so word-by-word subtitles scale in lockstep.
+    """
     ffmpeg = _find_binary("ffmpeg")
     if not segment_wavs:
         raise ValueError("No segment WAVs provided.")
+
+    def _layout(pull_early: float, min_gap: float) -> list[tuple[float, float, float]]:
+        cursor = 0.0
+        out: list[tuple[float, float, float]] = []
+        for req_start, _, dur in segment_wavs:
+            target_start = max(0.0, req_start - pull_early)
+            start = max(target_start, cursor)
+            end = start + dur
+            out.append((req_start, start, end))
+            cursor = end + min_gap
+        return out
+
+    layout = _layout(pull_early=0.0, min_gap=0.08)
+    target_end = (total_duration_sec - end_buffer_sec) if (total_duration_sec and total_duration_sec > end_buffer_sec + 0.5) else None
+
+    if target_end is not None and layout[-1][2] > target_end and max_early_pull_sec > 0:
+        # Step 1: gentle gap pull (capped at max_early_pull_sec so visuals stay synced)
+        needed_pull = min(max_early_pull_sec, layout[-1][2] - target_end)
+        layout = _layout(pull_early=needed_pull, min_gap=0.06)
+
+    rescue_atempo = 1.0
+    if target_end is not None and layout[-1][2] > target_end and max_rescue_atempo > 1.0:
+        # Step 2: tiny synced atempo rescue (capped at 1.06x so speech stays natural)
+        needed_ratio = layout[-1][2] / target_end
+        rescue_atempo = min(max_rescue_atempo, round(needed_ratio, 4))
+        if rescue_atempo <= 1.005:
+            rescue_atempo = 1.0
 
     placed: list[dict] = []
     inputs: list[str] = []
     filter_parts: list[str] = []
     labels: list[str] = []
-    cursor_sec = 0.0
 
-    for idx, (requested_start, wav_path, dur_sec) in enumerate(segment_wavs):
-        actual_start = max(requested_start, cursor_sec)
-        delay_ms = max(0, int(round(actual_start * 1000)))
+    for idx, ((req_start, raw_start, raw_end), (_, wav_path, dur_sec)) in enumerate(zip(layout, segment_wavs)):
+        delay_ms = max(0, int(round(raw_start * 1000)))
         inputs.extend(["-i", str(wav_path)])
         lbl = f"s{idx}"
         filter_parts.append(
@@ -586,20 +853,21 @@ def build_timeline_audio_mix(
             f"adelay={delay_ms}|{delay_ms}[{lbl}]"
         )
         labels.append(f"[{lbl}]")
-        actual_end = actual_start + dur_sec
         placed.append(
             {
                 "index": idx + 1,
-                "requested_start_sec": round(requested_start, 3),
-                "actual_start_sec": round(actual_start, 3),
-                "actual_end_sec": round(actual_end, 3),
-                "duration_sec": round(dur_sec, 3),
+                "requested_start_sec": round(req_start, 3),
+                "actual_start_sec": round(raw_start / rescue_atempo, 3),
+                "actual_end_sec": round(raw_end / rescue_atempo, 3),
+                "duration_sec": round(dur_sec / rescue_atempo, 3),
+                "rescue_atempo": rescue_atempo,
             }
         )
-        cursor_sec = actual_end + 0.12
 
     mix_tail = f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:dropout_transition=0:normalize=0"
     post_filters = ["highpass=f=80"]
+    if rescue_atempo > 1.005:
+        post_filters.append(f"atempo={rescue_atempo:.4f}")
     if normalize_lufs:
         post_filters.append("loudnorm=I=-14:TP=-1.5:LRA=11")
     if total_duration_sec and total_duration_sec > 0:
@@ -757,9 +1025,9 @@ def main() -> int:
     parser.add_argument("--voice-id", default=None, help="Explicit Cartesia voice UUID (overrides .env).")
     parser.add_argument("--model-id", default=os.environ.get("CARTESIA_MODEL_ID", DEFAULT_MODEL_ID))
     parser.add_argument("--language", default=DEFAULT_LANGUAGE, help="Cartesia language code (default: tl).")
-    parser.add_argument("--speed", type=float, default=DEFAULT_SPEED, help="Speech speed 0.6–1.5 (default: 1.0).")
-    parser.add_argument("--volume", type=float, default=DEFAULT_VOLUME, help="Speech volume 0.5–2.0 (default: 1.0).")
-    parser.add_argument("--emotion", default=None, help="Optional Cartesia emotion hint.")
+    parser.add_argument("--speed", type=float, default=None, help="Speech speed 0.6–1.5 (defaults to account preset).")
+    parser.add_argument("--volume", type=float, default=None, help="Speech volume 0.5–2.0 (defaults to account preset).")
+    parser.add_argument("--emotion", default=None, help="Optional Cartesia emotion hint (defaults to account preset).")
     parser.add_argument("--text", default=None, help="Inline voiceover transcript.")
     parser.add_argument("--script-file", type=Path, default=None, help="Path to a plain-text script file.")
     parser.add_argument("--segments-json", type=Path, default=None, help="Path to timed voiceover segments JSON.")
@@ -769,6 +1037,8 @@ def main() -> int:
     parser.add_argument("--srt-out", type=Path, default=None, help="Optional path to save word-by-word .srt cues.")
     parser.add_argument("--word-subtitles", action="store_true", help="Request Cartesia SSE word timestamps and emit continuous word-by-word cues (no spacers).")
     parser.add_argument("--burn-subtitles", action="store_true", help="Burn word-by-word zero-spacer subtitles directly onto the video (implies --word-subtitles).")
+    parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR, help="Per-beat audio + timestamp cache dir (0 credits on unchanged beats).")
+    parser.add_argument("--no-cache", action="store_true", help="Disable per-beat Cartesia cache.")
     parser.add_argument("--meta-out", type=Path, default=None, help="Optional JSON metadata report path.")
     parser.add_argument("--lead-in", type=float, default=DEFAULT_LEAD_IN_SEC, help="Lead-in silence in seconds.")
     parser.add_argument("--overwrite", action="store_true", help="Allow overwriting an existing output file.")
@@ -777,6 +1047,7 @@ def main() -> int:
 
     api_key = resolve_api_key()
     want_word_subs = bool(args.word_subtitles or args.burn_subtitles or args.srt_out)
+    cache_dir = None if args.no_cache else args.cache_dir
 
     if args.list_voices:
         voices = list_cartesia_voices(
@@ -788,13 +1059,21 @@ def main() -> int:
         return 0
 
     voice_id = resolve_voice_id(args.account, args.voice_id)
+    acct_defaults = resolve_account_defaults(
+        args.account, speed=args.speed, volume=args.volume, emotion=args.emotion
+    )
+    eff_speed = float(acct_defaults["speed"])
+    eff_volume = float(acct_defaults["volume"])
+    eff_emotion = acct_defaults["emotion"] if isinstance(acct_defaults["emotion"], str) else None
+    eff_cps = float(acct_defaults["chars_per_sec"])
+
     video_dur = probe_video_duration(args.video) if args.video and args.video.exists() else None
 
     segments: list[dict] | None = None
     transcript = ""
     if args.segments_json:
         raw_seg = json.loads(args.segments_json.read_text(encoding="utf-8"))
-        segments = parse_segments_spec(raw_seg)
+        segments = parse_segments_spec(raw_seg, default_speed=eff_speed, default_emotion=eff_emotion)
         transcript = " ".join(s["text"] for s in segments)
     elif args.script_file:
         transcript = args.script_file.read_text(encoding="utf-8").strip()
@@ -803,16 +1082,26 @@ def main() -> int:
     else:
         parser.error("Provide --text, --script-file, --segments-json, or --list-voices.")
 
-    budget = estimate_script_budget(transcript, video_duration_sec=video_dur)
+    budget = (
+        estimate_segments_budget(segments, video_duration_sec=video_dur, chars_per_sec=eff_cps)
+        if segments
+        else estimate_script_budget(
+            transcript, video_duration_sec=video_dur, speed=eff_speed, emotion=eff_emotion, chars_per_sec=eff_cps
+        )
+    )
     if args.dry_run:
         print(
             json.dumps(
                 {
                     "dry_run": True,
                     "account": args.account,
+                    "voice_id": voice_id or None,
                     "voice_id_configured": bool(voice_id),
                     "model_id": args.model_id,
                     "language": args.language,
+                    "speed": eff_speed,
+                    "volume": eff_volume,
+                    "emotion": eff_emotion,
                     "segments_count": len(segments) if segments else 1,
                     "word_subtitles": want_word_subs,
                     "burn_subtitles": bool(args.burn_subtitles),
@@ -836,8 +1125,11 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="cartesia_vo_") as td:
         tmp_dir = Path(td)
         total_credits = 0
+        cached_beats = 0
         placed_segments: list[dict] = []
         combined_word_cues: list[dict] = []
+        rescue_atempo_used = 1.0
+        speech_end_sec: float | None = None
 
         if segments:
             seg_wavs: list[tuple[float, Path, float]] = []
@@ -852,11 +1144,14 @@ def main() -> int:
                     model_id=args.model_id,
                     language=args.language,
                     speed=seg["speed"],
-                    volume=args.volume,
-                    emotion=seg["emotion"] or args.emotion,
+                    volume=eff_volume,
+                    emotion=seg["emotion"] or eff_emotion,
                     with_timestamps=want_word_subs,
+                    cache_dir=cache_dir,
                 )
                 total_credits += res["estimated_credits"]
+                if res.get("cached"):
+                    cached_beats += 1
                 seg_wavs.append((seg["start_sec"], seg_wav, res["duration_sec"]))
                 raw_seg_words.append(res.get("word_cues") or [])
 
@@ -866,20 +1161,25 @@ def main() -> int:
                 mixed_wav,
                 total_duration_sec=video_dur,
                 normalize_lufs=True,
+                end_buffer_sec=DEFAULT_TAIL_MARGIN_SEC,
+                max_rescue_atempo=MAX_RESCUE_ATEMPO,
             )
             final_wav = mixed_wav
             prealigned = True
+            rescue_atempo_used = float(placed_segments[0].get("rescue_atempo", 1.0)) if placed_segments else 1.0
+            speech_end_sec = float(placed_segments[-1]["actual_end_sec"]) if placed_segments else None
 
             if want_word_subs:
                 shifted_all: list[dict] = []
                 for placed, wlist in zip(placed_segments, raw_seg_words):
                     base_start = placed["actual_start_sec"]
+                    beat_tempo = float(placed.get("rescue_atempo", 1.0)) or 1.0
                     for wc in wlist:
                         shifted_all.append(
                             {
                                 "word": wc["word"],
-                                "start_sec": base_start + wc["start_sec"],
-                                "end_sec": base_start + wc["end_sec"],
+                                "start_sec": base_start + (wc["start_sec"] / beat_tempo),
+                                "end_sec": base_start + (wc["end_sec"] / beat_tempo),
                             }
                         )
                 max_end = (video_dur - 0.15) if video_dur else None
@@ -899,20 +1199,25 @@ def main() -> int:
                 api_key=api_key,
                 model_id=args.model_id,
                 language=args.language,
-                speed=args.speed,
-                volume=args.volume,
-                emotion=args.emotion,
+                speed=eff_speed,
+                volume=eff_volume,
+                emotion=eff_emotion,
                 with_timestamps=want_word_subs,
+                cache_dir=cache_dir,
             )
             total_credits = res["estimated_credits"]
+            if res.get("cached"):
+                cached_beats = 1
             prealigned = False
+            audio_dur = res["duration_sec"]
+            atempo_est = 1.0
+            if video_dur and video_dur > 0:
+                usable = max(0.5, video_dur - args.lead_in - DEFAULT_TAIL_MARGIN_SEC)
+                if audio_dur > usable:
+                    atempo_est = min(MAX_ATEMPO_FIT, round(audio_dur / usable, 3))
+            rescue_atempo_used = atempo_est
+            speech_end_sec = round(args.lead_in + (audio_dur / atempo_est), 3)
             if want_word_subs:
-                audio_dur = res["duration_sec"]
-                atempo_est = 1.0
-                if video_dur and video_dur > 0:
-                    usable = max(0.5, video_dur - args.lead_in - DEFAULT_TAIL_MARGIN_SEC)
-                    if audio_dur > usable:
-                        atempo_est = min(MAX_ATEMPO_FIT, round(audio_dur / usable, 3))
                 max_end = (video_dur - 0.15) if video_dur else None
                 combined_word_cues = build_word_cues_no_spacers(
                     res.get("word_cues") or [],
@@ -933,9 +1238,16 @@ def main() -> int:
 
         report: dict[str, object] = {
             "account": args.account,
+            "voice_id": voice_id,
             "model_id": args.model_id,
             "language": args.language,
+            "speed": eff_speed,
+            "volume": eff_volume,
+            "emotion": eff_emotion,
             "credits_used": total_credits,
+            "cached_beats": cached_beats,
+            "rescue_atempo_applied": rescue_atempo_used,
+            "speech_end_sec": speech_end_sec,
             "audio_wav": str(final_wav) if args.audio_out else None,
             "srt_path": srt_written,
             "word_count": len(combined_word_cues) if want_word_subs else None,
@@ -954,6 +1266,9 @@ def main() -> int:
                 prealigned=prealigned,
                 burn_ass_path=ass_to_burn,
             )
+            if prealigned and speech_end_sec is not None and video_dur is not None:
+                mux_info["truncated_risk"] = speech_end_sec > (video_dur - 0.15)
+                mux_info["atempo_applied"] = rescue_atempo_used
             report.update(mux_info)
         elif not args.audio_out:
             fallback_wav = Path("temp") / f"voiceover_account{args.account}.wav"

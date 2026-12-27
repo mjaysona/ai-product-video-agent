@@ -126,8 +126,8 @@ class TestGenerateVoiceover(unittest.TestCase):
                 total_duration_sec=2.5,
                 normalize_lufs=True,
             )
-            # Second beat should automatically shift past beat1 + 0.12s gap (no overlap!)
-            self.assertGreaterEqual(placed[1]["actual_start_sec"], placed[0]["actual_end_sec"] + 0.1)
+            # Second beat should automatically shift past beat1 + 0.08s gap (no overlap!)
+            self.assertGreaterEqual(placed[1]["actual_start_sec"], placed[0]["actual_end_sec"] + 0.06)
 
             mux_res = generate_voiceover.mux_voiceover_into_video(
                 vid, mixed, out_mp4, prealigned=True
@@ -206,6 +206,102 @@ class TestGenerateVoiceover(unittest.TestCase):
             self.assertEqual(out_sub.name, "01_Armando_Slow_V1_VO_SUB.mp4")
             self.assertTrue(mux_res["subtitles_burned"])
             self.assertGreater(generate_voiceover.probe_video_duration(out_sub), 1.8)
+
+    def test_locked_account_presets_for_armando_and_mary_jane(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(
+                generate_voiceover.resolve_voice_id("1"),
+                "91e72442-c0fc-46a9-b949-4ac132b6f0eb",
+            )
+            self.assertEqual(
+                generate_voiceover.resolve_voice_id("3"),
+                "432fc642-6a83-4975-b77a-c605903b5ba6",
+            )
+            d1 = generate_voiceover.resolve_account_defaults("1")
+            d3 = generate_voiceover.resolve_account_defaults("3")
+            self.assertEqual((d1["speed"], d1["emotion"]), (1.5, "excited"))
+            self.assertEqual((d3["speed"], d3["emotion"]), (1.0, "calm"))
+
+    def test_estimate_segments_budget_flags_overflow_before_api_call(self) -> None:
+        segs = generate_voiceover.parse_segments_spec(
+            {
+                "segments": [
+                    {"start_sec": 0.25, "text": "Maikling intro lang."},
+                    {"start_sec": 2.5, "text": "Sobrang haba nito na linya para siguradong lalampas sa sampung segundong video natin ngayon."},
+                ]
+            },
+            default_speed=1.0,
+            default_emotion="calm",
+        )
+        b = generate_voiceover.estimate_segments_budget(segs, video_duration_sec=8.0, chars_per_sec=13.3)
+        self.assertFalse(b["fits_comfortably"])
+        self.assertIn(2, b["overflow_beats"])
+
+    def test_beat_cache_reuses_audio_and_charges_zero_credits(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cache_dir = root / "cache"
+            out_wav = root / "out.wav"
+            key = generate_voiceover.compute_tts_cache_key(
+                model_id="sonic-3.6",
+                voice_id="432fc642-6a83-4975-b77a-c605903b5ba6",
+                language="tl",
+                speed=1.0,
+                volume=1.0,
+                emotion="calm",
+                transcript="Classic tingnan pang araw-araw.",
+                with_timestamps=True,
+            )
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            _write_sine_wav(cache_dir / f"{key}.wav", duration_sec=0.75)
+            import json
+
+            (cache_dir / f"{key}.json").write_text(
+                json.dumps(
+                    {
+                        "cache_key": key,
+                        "duration_sec": 0.75,
+                        "word_cues": [{"word": "Classic", "start_sec": 0.0, "end_sec": 0.4}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch("urllib.request.urlopen") as mocked_open:
+                res = generate_voiceover.synthesize_tts_wav(
+                    "Classic tingnan pang araw-araw.",
+                    "432fc642-6a83-4975-b77a-c605903b5ba6",
+                    out_wav,
+                    api_key="unused",
+                    speed=1.0,
+                    volume=1.0,
+                    emotion="calm",
+                    with_timestamps=True,
+                    cache_dir=cache_dir,
+                )
+                mocked_open.assert_not_called()
+            self.assertTrue(res["cached"])
+            self.assertEqual(res["estimated_credits"], 0)
+            self.assertTrue(out_wav.exists())
+
+    def test_timeline_mix_zero_cutoff_rescue_scales_cleanly_within_end_buffer(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            w1 = root / "b1.wav"
+            w2 = root / "b2.wav"
+            mixed = root / "mixed.wav"
+            _write_sine_wav(w1, duration_sec=1.5)
+            _write_sine_wav(w2, duration_sec=1.5)
+            # Raw layout would end at 0.25 + 1.5 + 0.08 + 1.5 = 3.33s on a 3.60s video (target_end = 3.05s)
+            _, placed = generate_voiceover.build_timeline_audio_mix(
+                [(0.25, w1, 1.5), (1.80, w2, 1.5)],
+                mixed,
+                total_duration_sec=3.60,
+                end_buffer_sec=0.55,
+                max_rescue_atempo=1.06,
+            )
+            self.assertLessEqual(placed[-1]["actual_end_sec"], 3.06)
+            self.assertGreaterEqual(placed[-1]["rescue_atempo"], 1.0)
+            self.assertLessEqual(placed[-1]["rescue_atempo"], 1.06)
 
 
 if __name__ == "__main__":
