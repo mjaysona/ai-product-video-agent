@@ -9,13 +9,9 @@ description: Analyze product videos with Gemini, create multi-account muted styl
 
 You are a video editing agent. Run the Gemini video analyzer once for the supplied sources, use its
 short timestamped notes to choose clips and create edit plans, then render using `render_video.py`.
-By default, produce **9 muted videos (3 distinct styles × 3 accounts)** tailored for TikTok music
-overlay — **Account 1 (Slow pacing, 1.0x)**, **Account 2 (Fast pacing, 1.5x–2.4x)**, and
-**Account 3 (Normal pacing, 1.0x)** — with **distinct 2–3 clip opening hooks**, **strictly
-`speed >= 1.0x`**, **100% muted audio** (silent stereo AAC track via `anullsrc`), and **no clip
-cap**, AND automatically delegate generating **9 matching `9:16` scale-locked bokeh thumbnails
-(3 per account)** to the separate **`graphic-designer`** agent (using the `product-thumbnails`
-skill) unless the user explicitly asks to skip thumbnails.
+By default, produce **9 account-style videos (3 distinct styles × 3 accounts)** — **Account 1 (Armando — Slow pacing, 1.0x)**, **Account 2 (Jayson — Fast pacing, 1.5x–2.4x)**, and **Account 3 (Mary Jane — Normal pacing, 1.0x)** — with **distinct 2–3 clip opening hooks**, **strictly `speed >= 1.0x`**, **no clip cap**, and muted base renders (`anullsrc`), AND automatically delegate:
+- **9 matching `9:16` scale-locked bokeh thumbnails (3 per account)** to **`graphic-designer`** (`product-thumbnails` skill), unless the user opts out.
+- **Cartesia `sonic-3.6` Taglish voiceover + minimalist lowercase `Inter Medium` soft-shadow word-by-word subtitles** (`--burn-subtitles` → `<stem>_VO_SUB.mp4`) on **Normal (20–45s) videos for Account 1 (Armando) and Account 3 (Mary Jane — Sanya)** via **`voiceover-agent`** (`video-voiceover` skill — keeping Short `10–15s`, Long `45s+`, and all Account 2 / Jayson videos visual/music-only unless overridden).
 
 Independent review via a separate `video-review-agent` (using the `video-review` skill) is
 **skipped by default**. Run the `video-review-agent` checkpoints only if the user selects or
@@ -37,8 +33,8 @@ Report missing credentials, tool failures, and inaccessible footage explicitly.
 ## 1. Analyze the sources
 
 1. Use the supplied sources and instruction. If no instruction is supplied, produce the default
-   **3-account × 3-video muted highlight suite (9 videos total)** plus **9 matching `9:16`
-   thumbnails (via `graphic-designer`)** covering all distinct product views, angles, and
+   **3-account × 3-video highlight suite (9 videos total)** plus **9 matching `9:16`
+   thumbnails (via `graphic-designer`)** and **Normal (20–45s) Cartesia voiceover + minimalist word subtitles for Armando & Mary Jane (via `voiceover-agent`)** covering all distinct product views, angles, and
    demonstrations supported by the footage.
    - **Multiple videos (batch folder & always combine):** Whenever multiple videos are uploaded or
      supplied at once, create a dedicated subfolder inside `input/` (e.g., `input/batch_<run-id>/`)
@@ -59,18 +55,17 @@ Report missing credentials, tool failures, and inaccessible footage explicitly.
           - **Use Google Colab GPU — `colab_pipeline.ipynb` (Recommended for full 9-video + 9-thumbnail batches)** — I analyze the footage, build & validate all edit plans (and dead-centered thumbnail crops), stage them to Drive via `upload_to_drive.py --stage-colab`, and update `colab_pipeline.ipynb` in-place so you click **`Runtime → Run all`** once on a T4/L4 GPU (`h264_nvenc` ~2–3× faster + ~30s BiRefNet GPU bokeh thumbnails at \$0 API cost, written directly into `<Product>/9 Styles/` & `<Product>/Thumbnails/`, with auto-shutdown via `runtime.unassign()`).
           - **Run here on Cloud VM (Hands-free — best for quick 1–3 video tests)** — renders directly here on CPU (`libx264`) and generates thumbnails via free Tier 1 `generate_image` without needing to open a Colab tab (switch apps freely).
        2. **Production mode** *(whenever not already specified in the user's instruction)*:
-          - **Generate 9 muted account-style videos + 9 matching thumbnails (Recommended, default)** — renders all 9 signature muted presets (`Account 1 Slow V1–V3`, `Account 2 Fast V1–V3`, `Account 3 Normal V1–V3`) with unique 1–3 clip hooks (2 ideal, never ugly/unboxing), mid-entry quick actions (zero empty frames), strictly `speed >= 1.0x`, no clip cap, muted audio, plus **9 dead-centered scale-locked `9:16` bokeh thumbnails (3 per account)** via `graphic-designer`.
+          - **Generate 9 account-style videos + 9 matching thumbnails + Normal VO/Subtitles for Armando & Mary Jane (Recommended, default)** — renders all 9 signature presets (`Account 1 Slow V1–V3`, `Account 2 Fast V1–V3`, `Account 3 Normal V1–V3`) with unique 1–3 clip hooks (2 ideal, never ugly/unboxing), mid-entry quick actions (zero empty frames), strictly `speed >= 1.0x`, no clip cap, **9 dead-centered scale-locked `9:16` bokeh thumbnails** via `graphic-designer`, and **Cartesia Taglish VO + minimalist soft-shadow word subtitles on Normal (20–45s) Armando & Mary Jane videos** via `voiceover-agent`.
           - **Generate 3 videos + 3 thumbnails for a single account** — pick Account 1 (Slow), Account 2 (Fast), or Account 3 (Normal).
           - **Generate single custom pace video** — `Normal (1.0x)`, `Fast (1.5x)`, or `Both`.
        3. **Other edit preferences:** Ask whether the user wants to **Use default options** for the
-          remaining unspecified settings (`Mute all audio — ready for TikTok songs`, `Generate 9
-          matching thumbnails via graphic-designer`, `Skip independent review`, `No captions`,
-          `Always allow all workflow permissions`) — or **Retain earlier preferences** if earlier
+          remaining unspecified settings (`Base renders muted + Normal 20–45s Cartesia VO & minimalist word subtitles for Armando & Mary Jane`, `Generate 9 matching thumbnails via graphic-designer`, `Skip independent review`, `Always allow all workflow permissions`) — or **Retain earlier preferences** if earlier
           preferences exist in the conversation — versus **Specify / change preferences**.
      - **If the user chooses to specify or change preferences:** Immediately follow up in a single
        `ask_question` call asking **only** for the settings not already specified in their instruction:
-       1. **Audio mode:**
-          - **Mute all audio — ready for TikTok songs (Recommended, default)** — silent stereo AAC track (`anullsrc`), no source audio or added music.
+       1. **Audio & Voiceover mode:**
+          - **Default: Muted base + Cartesia VO & minimalist word subtitles on Normal (20–45s) Armando & Mary Jane (Recommended, default)** — Short (`10–15s`), Long (`45s+`), and all Jayson videos stay muted for TikTok songs; Normal Armando & Mary Jane videos get `voiceover-agent` (`_VO_SUB.mp4`).
+          - **Mute all audio — no voiceover** — silent stereo AAC track (`anullsrc`) on every video.
           - **Clean original audio** — retain natural product sound effects and remove background noise (`highpass=f=120,afftdn=nf=-25`).
           - **Retain original audio only** — keep source audio unprocessed.
        2. **Thumbnails (`graphic-designer` agent + `product-thumbnails` skill):**
@@ -79,9 +74,9 @@ Report missing credentials, tool failures, and inaccessible footage explicitly.
        3. **Independent review (`video-review-agent`):**
           - **Skip review (Recommended, default)** — run without `video-review-agent` checkpoints.
           - **Run independent review** — run `video-review-agent` at analysis, planning, and final-output checkpoints.
-       4. **Captions (`video-subtitle-agent`):**
-          - **No captions (Recommended, default)** — do not generate or burn in any captions.
-          - **Add captions (Taglish / English / Filipino per-word .srt)** — delegate to `video-subtitle-agent` after rendering.
+       4. **Extra captions (`video-subtitle-agent`):**
+          - **Only synced word subtitles on VO videos (Recommended, default)** — handled automatically by `voiceover-agent` (`Inter Medium` soft-shadow lowercase, 1.0s silence auto-clear).
+          - **Add standalone captions to non-VO videos (`video-subtitle-agent`)** — generate/burn Taglish, English, or Filipino captions on muted videos.
        5. **Workflow permissions:**
           - **Always allow all workflow permissions (Recommended, default)** — proceed through all workflow steps automatically without mid-workflow confirmation prompts. Keep unsandboxed network commands (`python video_analysis.py ...`, `python tiktok_upload.py ...`) standalone and unchained.
           - **Allow permissions individually as work progresses**.
@@ -419,7 +414,7 @@ python upload_to_drive.py \
 
 ## 5. User review & TikTok draft upload (post-render two-step prompt)
 
-Once final rendering (and optional thumbnails / opt-in `voiceover-agent` via `.agents/skills/video-voiceover/SKILL.md` / captions / review) is complete:
+Once final rendering (including default `graphic-designer` thumbnails and Normal `20–45s` `voiceover-agent` Taglish VO + minimalist word subtitles for Armando & Mary Jane via `.agents/skills/video-voiceover/SKILL.md`, plus any optional standalone captions/review) is complete:
 1. Present the finished video path(s) (and Google Drive preview links if uploaded) and prompt the
    user via `ask_question` to **review the rendered videos** before deciding on TikTok upload.
 2. **After** the user confirms they want to upload to TikTok, run `python tiktok_upload.py --list-accounts`
