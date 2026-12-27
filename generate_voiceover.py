@@ -157,6 +157,71 @@ def estimate_chars_per_sec(speed: float = DEFAULT_SPEED, emotion: str | None = N
     return round(max(9.0, min(20.0, base)), 2)
 
 
+TAGLISH_CONSONANT_PREFIXES = frozenset({"mag", "nag", "pag", "pang"})
+TAGLISH_VOWEL_PREFIXES = frozenset({"ka", "naka", "pa", "ma", "na", "pinaka", "maka", "paki"})
+_VOWELS = frozenset("aeiou")
+_SINGLE_HYPHEN_WORD_RE = re.compile(r"\b([A-Za-z]+)-([A-Za-z]+)\b")
+
+
+def prepare_tts_transcript(transcript: str) -> tuple[str, dict[str, str]]:
+    """Join Taglish prefix-hyphen blends (e.g. 'ka-clean' -> 'kaclean', 'mag-refill' -> 'magrefill')
+    for natural pause-free Cartesia speech, returning a map to restore original hyphenated spelling
+    in burned subtitles. Preserves reduplications ('araw-araw'), multi-hyphen words ('pang-araw-araw'),
+    English compounds ('flip-up', 'd-ring'), and vowel+vowel pairs ('naka-attach').
+    """
+    display_map: dict[str, str] = {}
+    tokens = transcript.split()
+    out_tokens: list[str] = []
+
+    for tok in tokens:
+        # Leave multi-hyphen words like 'pang-araw-araw' untouched
+        if tok.count("-") != 1:
+            out_tokens.append(tok)
+            continue
+
+        def _replace(match: re.Match[str]) -> str:
+            lhs, rhs = match.group(1), match.group(2)
+            l_low, r_low = lhs.lower(), rhs.lower()
+            if l_low == r_low or len(r_low) < 2:
+                return match.group(0)
+            should_join = False
+            if l_low in TAGLISH_CONSONANT_PREFIXES:
+                should_join = True
+            elif l_low in TAGLISH_VOWEL_PREFIXES and r_low[0] not in _VOWELS:
+                should_join = True
+            if not should_join:
+                return match.group(0)
+            joined = f"{lhs}{rhs}"
+            display_map[joined.lower()] = f"{l_low}-{r_low}"
+            return joined
+
+        out_tokens.append(_SINGLE_HYPHEN_WORD_RE.sub(_replace, tok))
+
+    return " ".join(out_tokens), display_map
+
+
+def restore_display_words(word_cues: list[dict], display_map: dict[str, str]) -> list[dict]:
+    """Restore original hyphenated display words (e.g. 'kaclean' -> 'ka-clean') on returned word cues."""
+    if not display_map or not word_cues:
+        return word_cues
+    restored: list[dict] = []
+    for cue in word_cues:
+        raw_w = str(cue.get("word") or "")
+        key = clean_subtitle_word(raw_w)
+        if key in display_map:
+            restored.append({**cue, "word": display_map[key]})
+        else:
+            restored.append(cue)
+    return restored
+
+
+def resolve_pronunciation_dict_id(explicit_id: str | None = None) -> str:
+    """Resolve optional Cartesia pronunciation_dict_id from CLI flag or .env."""
+    if explicit_id and explicit_id.strip():
+        return explicit_id.strip()
+    return os.environ.get("CARTESIA_PRONUNCIATION_DICT_ID", "").strip()
+
+
 def resolve_api_key(explicit_api_key: str | None = None) -> str:
     """Resolve CARTESIA_API_KEY without ever printing it."""
     if explicit_api_key and explicit_api_key.strip():
@@ -182,6 +247,7 @@ def build_tts_payload(
     speed: float = DEFAULT_SPEED,
     volume: float = DEFAULT_VOLUME,
     emotion: str | None = None,
+    pronunciation_dict_id: str | None = None,
     sse_with_timestamps: bool = False,
 ) -> dict:
     """Build a valid Cartesia POST /tts/bytes or /tts/sse JSON payload."""
@@ -210,6 +276,8 @@ def build_tts_payload(
     }
     if language and language.strip():
         payload["language"] = language.strip()
+    if pronunciation_dict_id and pronunciation_dict_id.strip():
+        payload["pronunciation_dict_id"] = pronunciation_dict_id.strip()
     if sse_with_timestamps:
         payload["add_timestamps"] = True
         payload["use_normalized_timestamps"] = False
@@ -501,6 +569,7 @@ def compute_tts_cache_key(
     emotion: str | None,
     transcript: str,
     with_timestamps: bool,
+    pronunciation_dict_id: str | None = None,
 ) -> str:
     """Stable short hash for caching synthesized beat WAV + word timestamps."""
     clamped = clamp_generation_config(speed=speed, volume=volume)
@@ -512,6 +581,7 @@ def compute_tts_cache_key(
             "speed": clamped["speed"],
             "volume": clamped["volume"],
             "emotion": (emotion or "").strip(),
+            "pronunciation_dict_id": (pronunciation_dict_id or "").strip(),
             "transcript": " ".join(transcript.strip().split()),
             "with_timestamps": bool(with_timestamps),
         },
@@ -533,12 +603,19 @@ def synthesize_tts_wav(
     speed: float = DEFAULT_SPEED,
     volume: float = DEFAULT_VOLUME,
     emotion: str | None = None,
+    pronunciation_dict_id: str | None = None,
+    smooth_taglish: bool = True,
     with_timestamps: bool = False,
     cache_dir: Path | None = None,
     api_version: str = DEFAULT_API_VERSION,
     timeout: float = 60.0,
 ) -> dict:
-    """Synthesize speech via Cartesia (/tts/bytes or /tts/sse for word timestamps) with optional local beat cache."""
+    """Synthesize speech via Cartesia (/tts/bytes or /tts/sse for word timestamps) with Taglish smoothing & beat cache."""
+    if smooth_taglish:
+        tts_transcript, display_map = prepare_tts_transcript(transcript)
+    else:
+        tts_transcript, display_map = transcript, {}
+
     cache_key = compute_tts_cache_key(
         model_id=model_id,
         voice_id=voice_id,
@@ -546,7 +623,8 @@ def synthesize_tts_wav(
         speed=speed,
         volume=volume,
         emotion=emotion,
-        transcript=transcript,
+        pronunciation_dict_id=pronunciation_dict_id,
+        transcript=tts_transcript,
         with_timestamps=with_timestamps,
     )
     if cache_dir is not None:
@@ -559,18 +637,18 @@ def synthesize_tts_wav(
                 shutil.copy2(cached_wav, output_wav)
                 return {
                     "wav_path": str(output_wav),
-                    "characters": len(transcript.strip()),
+                    "characters": len(tts_transcript.strip()),
                     "estimated_credits": 0,
                     "cached": True,
                     "cache_key": cache_key,
                     "duration_sec": round(float(meta.get("duration_sec") or probe_wav_duration(output_wav)), 3),
-                    "word_cues": meta.get("word_cues") or [],
+                    "word_cues": restore_display_words(meta.get("word_cues") or [], display_map),
                 }
             except Exception:
                 pass
 
     payload = build_tts_payload(
-        transcript,
+        tts_transcript,
         voice_id,
         model_id=model_id,
         language=language,
@@ -578,6 +656,7 @@ def synthesize_tts_wav(
         speed=speed,
         volume=volume,
         emotion=emotion,
+        pronunciation_dict_id=pronunciation_dict_id,
         sse_with_timestamps=with_timestamps,
     )
     data = json.dumps(payload).encode("utf-8")
@@ -609,7 +688,8 @@ def synthesize_tts_wav(
 
     dur_sec = probe_wav_duration(output_wav)
     if with_timestamps and not word_cues:
-        word_cues = distribute_words_fallback(transcript, dur_sec)
+        word_cues = distribute_words_fallback(tts_transcript, dur_sec)
+    word_cues = restore_display_words(word_cues, display_map)
 
     if cache_dir is not None:
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -629,8 +709,8 @@ def synthesize_tts_wav(
 
     return {
         "wav_path": str(output_wav),
-        "characters": len(transcript.strip()),
-        "estimated_credits": len(transcript.strip()),
+        "characters": len(tts_transcript.strip()),
+        "estimated_credits": len(tts_transcript.strip()),
         "cached": False,
         "cache_key": cache_key,
         "duration_sec": round(dur_sec, 3),
@@ -1034,6 +1114,8 @@ def main() -> int:
     parser.add_argument("--speed", type=float, default=None, help="Speech speed 0.6–1.5 (defaults to account preset).")
     parser.add_argument("--volume", type=float, default=None, help="Speech volume 0.5–2.0 (defaults to account preset).")
     parser.add_argument("--emotion", default=None, help="Optional Cartesia emotion hint (defaults to account preset).")
+    parser.add_argument("--pronunciation-dict-id", default=None, help="Optional Cartesia pronunciation dictionary ID (overrides CARTESIA_PRONUNCIATION_DICT_ID).")
+    parser.add_argument("--no-taglish-smooth", action="store_true", help="Disable automatic Taglish prefix hyphen joining (e.g. ka-clean -> kaclean) for TTS.")
     parser.add_argument("--text", default=None, help="Inline voiceover transcript.")
     parser.add_argument("--script-file", type=Path, default=None, help="Path to a plain-text script file.")
     parser.add_argument("--segments-json", type=Path, default=None, help="Path to timed voiceover segments JSON.")
@@ -1054,6 +1136,8 @@ def main() -> int:
     api_key = resolve_api_key()
     want_word_subs = bool(args.word_subtitles or args.burn_subtitles or args.srt_out)
     cache_dir = None if args.no_cache else args.cache_dir
+    pronunciation_dict_id = resolve_pronunciation_dict_id(args.pronunciation_dict_id) or None
+    smooth_taglish = not bool(args.no_taglish_smooth)
 
     if args.list_voices:
         voices = list_cartesia_voices(
@@ -1108,6 +1192,8 @@ def main() -> int:
                     "speed": eff_speed,
                     "volume": eff_volume,
                     "emotion": eff_emotion,
+                    "pronunciation_dict_id": pronunciation_dict_id,
+                    "smooth_taglish": smooth_taglish,
                     "segments_count": len(segments) if segments else 1,
                     "word_subtitles": want_word_subs,
                     "burn_subtitles": bool(args.burn_subtitles),
@@ -1152,6 +1238,8 @@ def main() -> int:
                     speed=seg["speed"],
                     volume=eff_volume,
                     emotion=seg["emotion"] or eff_emotion,
+                    pronunciation_dict_id=pronunciation_dict_id,
+                    smooth_taglish=smooth_taglish,
                     with_timestamps=want_word_subs,
                     cache_dir=cache_dir,
                 )
@@ -1208,6 +1296,8 @@ def main() -> int:
                 speed=eff_speed,
                 volume=eff_volume,
                 emotion=eff_emotion,
+                pronunciation_dict_id=pronunciation_dict_id,
+                smooth_taglish=smooth_taglish,
                 with_timestamps=want_word_subs,
                 cache_dir=cache_dir,
             )

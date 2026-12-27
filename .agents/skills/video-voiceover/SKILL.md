@@ -40,6 +40,9 @@ This skill belongs to the dedicated `voiceover-agent`.
    - Bridges consecutive words with **zero blank gaps/spacers** during active speech (`<= 1.0s` pause), and **automatically removes the subtitle after `1.0s` without voice** during longer silent pauses until the next spoken word begins.
    - Normalizes every word to **all lowercase** with **special characters stripped** (commas, periods, `!`, `?`, quotes removed — **except hyphens inside words** like `pang-araw-araw` or `d-ring`).
    - Burns razor-sharp minimalist **`Inter Medium`** white text over a **2-layer soft diffused dark drop shadow** (no letter border, no solid rectangle box fill) in the TikTok lower-middle safe zone (`<stem>_VO_SUB.mp4`).
+4. **Natural Taglish Pronunciation (`0` extra credits):**
+   - **Auto Taglish prefix smoothing (default ON):** `generate_voiceover.py` automatically joins Tagalog-prefix + English-root hyphens (e.g. `ka-clean` → `kaclean`, `mag-refill` → `magrefill`, `naka-bubble` → `nakabubble`) in the text sent to Cartesia so there's zero awkward pause, while automatically restoring the original hyphenated spelling (`ka-clean`, `mag-refill`) in the burned subtitles (preserving reduplications like `araw-araw`, multi-hyphen words like `pang-araw-araw`, and English compounds like `flip-up` / `d-ring`).
+   - **Optional Cartesia Pronunciation Dictionary:** Pass `--pronunciation-dict-id <id>` (or set `CARTESIA_PRONUNCIATION_DICT_ID` in `.env`) to apply a custom Cartesia dictionary for recurring brand names or acronyms.
 
 ## 3. Zero-Extra-Cost Workflow (Dry-Run + Beat Cache + Synced Rescue)
 

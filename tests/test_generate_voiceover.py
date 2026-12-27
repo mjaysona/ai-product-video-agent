@@ -318,6 +318,68 @@ class TestGenerateVoiceover(unittest.TestCase):
         self.assertAlmostEqual(cues[1]["start_sec"], 22.6, places=3)
         self.assertAlmostEqual(cues[1]["end_sec"], 23.1, places=3)
 
+    def test_taglish_prefix_smoothing_and_display_restoration(self) -> None:
+        raw = "Ganito ka-clean, mag-hydrate at mag-refill, naka-bubble wrap, naka-attach, flip-up d-ring pang-araw-araw araw-araw."
+        tts_text, display_map = generate_voiceover.prepare_tts_transcript(raw)
+        # Joined for smooth pause-free TTS
+        self.assertIn("kaclean", tts_text)
+        self.assertIn("maghydrate", tts_text)
+        self.assertIn("magrefill", tts_text)
+        self.assertIn("nakabubble", tts_text)
+        # Preserved as hyphenated
+        self.assertIn("naka-attach", tts_text)
+        self.assertIn("flip-up", tts_text)
+        self.assertIn("d-ring", tts_text)
+        self.assertIn("pang-araw-araw", tts_text)
+        self.assertIn("araw-araw", tts_text)
+
+        # Restored cleanly back to hyphenated spelling for subtitles
+        restored = generate_voiceover.restore_display_words(
+            [
+                {"word": "kaclean,", "start_sec": 0.1, "end_sec": 0.5},
+                {"word": "maghydrate", "start_sec": 0.5, "end_sec": 1.0},
+            ],
+            display_map,
+        )
+        self.assertEqual([c["word"] for c in restored], ["ka-clean", "mag-hydrate"])
+
+    def test_pronunciation_dict_id_in_payload_resolver_and_cache_key(self) -> None:
+        with mock.patch.dict(os.environ, {"CARTESIA_PRONUNCIATION_DICT_ID": "pdict_env"}, clear=False):
+            self.assertEqual(generate_voiceover.resolve_pronunciation_dict_id(), "pdict_env")
+            self.assertEqual(generate_voiceover.resolve_pronunciation_dict_id("pdict_cli"), "pdict_cli")
+
+        payload = generate_voiceover.build_tts_payload(
+            "Omega Laura tumbler",
+            "voice-uuid",
+            pronunciation_dict_id="pdict_123",
+            sse_with_timestamps=True,
+        )
+        self.assertEqual(payload["pronunciation_dict_id"], "pdict_123")
+
+        k1 = generate_voiceover.compute_tts_cache_key(
+            model_id="sonic-3.6",
+            voice_id="v1",
+            language="tl",
+            speed=1.0,
+            volume=1.0,
+            emotion="calm",
+            transcript="Omega",
+            with_timestamps=True,
+            pronunciation_dict_id=None,
+        )
+        k2 = generate_voiceover.compute_tts_cache_key(
+            model_id="sonic-3.6",
+            voice_id="v1",
+            language="tl",
+            speed=1.0,
+            volume=1.0,
+            emotion="calm",
+            transcript="Omega",
+            with_timestamps=True,
+            pronunciation_dict_id="pdict_123",
+        )
+        self.assertNotEqual(k1, k2)
+
 
 if __name__ == "__main__":
     unittest.main()
