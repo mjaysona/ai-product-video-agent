@@ -49,12 +49,10 @@ CLEANUP_DIRECTIVE = (
 )
 PERSONA_DIRECTIVES: dict[str, str] = {
     "feminine": (
-        "Retain the EXACT same real desk setup and thumbnail framing rules from the "
-        "reference footage—do NOT replace the background with girly props, pink flowers, "
-        "or pastel furniture. Shift the background lighting to clean, soft neutral-white "
-        "lighting (soft white desk lamp glow and clean neutral-white ambient wall light, "
-        "removing heavy orange cast and keeping zero blue tint). Whenever hands appear "
-        "in the shot, make them naturally feminine, slender young woman's hands with "
+        "Retain the EXACT same real desk setup, natural lighting, and thumbnail framing rules "
+        "from the reference footage—do NOT replace the background with girly props, pink flowers, "
+        "or pastel furniture, and do NOT alter the room lighting color temperature. Whenever hands "
+        "appear in the shot, make them naturally feminine, slender young woman's hands with "
         "clean natural short nails and realistic skin texture (no flashy or over-glammed "
         "jewelry)."
     ),

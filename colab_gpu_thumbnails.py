@@ -8,8 +8,9 @@ with clean pure-Pillow CPU fallbacks so it runs and tests reliably anywhere:
 2. Applies creamy 85mm f/1.2 optical bokeh strictly to the background + subtle product micro-contrast pop.
 3. Adapts background lighting per TikTok account persona inferred from filename/display_name:
    - Male accounts (Armando, Jayson): warm-amber minimalist desk ambiance.
-   - Female accounts (Mary Jane): neutralizes orange background cast into clean soft neutral-white lighting
-     (retaining the exact real desk setup, zero blue tint, zero room swap).
+   - Female accounts (Mary Jane): retains the exact real desk setup and natural lighting from the
+     reference footage with creamy f/1.2 bokeh (no lighting shift; only hands are swapped in
+     generative handheld shots).
 4. Runs dust/lint removal (pure-Pillow surgical `clean_surface_dust` or LaMa GPU inpainting when available).
 5. Upscales tightly zoomed dead-centered crops cleanly to 1080x1920 and outputs a centering `--qa-sheet`.
 """
@@ -54,11 +55,8 @@ def style_background_for_persona(bg_img: Image.Image, persona: str, *, bokeh_rad
     blurred = bg_img.convert("RGB").filter(ImageFilter.GaussianBlur(radius=bokeh_radius))
     resolved = (persona or "neutral").strip().lower()
     if resolved == "feminine":
-        # Neutralize heavy warm/orange desk cast into clean soft neutral-white lighting (zero blue cast)
-        styled = _adjust_rgb_balance(blurred, 0.94, 1.00, 1.07)
-        styled = ImageEnhance.Brightness(styled).enhance(1.06)
-        styled = ImageEnhance.Color(styled).enhance(0.88)
-        return styled
+        # Preserve original natural lighting from the reference footage (no lighting shift)
+        return blurred
     if resolved == "masculine":
         # Subtle warm-amber editorial depth
         styled = _adjust_rgb_balance(blurred, 1.03, 1.00, 0.96)

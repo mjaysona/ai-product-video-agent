@@ -13,13 +13,12 @@ class TestColabGpuThumbnails(unittest.TestCase):
         self.assertEqual(colab_gpu_thumbnails.infer_persona_from_filename("04_Jayson_Thumb_V1.jpg"), "masculine")
         self.assertEqual(colab_gpu_thumbnails.infer_persona_from_filename("99_Studio_Thumb.jpg"), "neutral")
 
-    def test_feminine_background_neutralizes_warm_orange_cast(self) -> None:
-        # Warm orange desk sample (R > B)
+    def test_feminine_background_preserves_original_lighting(self) -> None:
+        # Warm desk sample should keep its exact original lighting color balance (no lighting shift)
         warm = Image.new("RGB", (64, 64), (160, 120, 90))
         styled = colab_gpu_thumbnails.style_background_for_persona(warm, "feminine", bokeh_radius=2.0)
         r, g, b = styled.getpixel((32, 32))
-        # Red-to-blue gap should shrink significantly (cooler/cleaner neutral white balance)
-        self.assertLess(r - b, 160 - 90 - 15)
+        self.assertEqual((r, g, b), (160, 120, 90))
 
     def test_enhance_thumbnail_preserves_center_and_builds_qa_sheet(self) -> None:
         with tempfile.TemporaryDirectory() as td:

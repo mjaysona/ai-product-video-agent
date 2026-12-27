@@ -357,9 +357,9 @@ the separate **`graphic-designer`** agent (`.agents/agents/graphic-designer.md`,
    silently switch to paid API) to produce **3 distinct `9:16` thumbnails per account (9 total)**
    with:
    - **Full-product dead-centered (`x = 50%, y = 50%`) breathable framing (~60–72% width, >= 12–15% open breathing margin on BOTH left and right sides) & strict 1:1 product scale** anchored directly to the pre-cropped raw video frames — **NO distant wide shots, NO off-center drift, NO cramped/suffocating edge-to-edge crops, and NEVER extreme zoomed-in macro / cropped-off partial shots** (the entire recognizable product must sit cleanly inside TikTok's `3:4` safe zone with airy side margins).
-   - **Real desk setup retained across all accounts**, adapting female accounts (e.g., **Mary Jane**)
-     with **naturally feminine slender hands** and **clean, soft neutral-white background lighting**
-     (vs warm-amber lighting & natural masculine hands for **Armando** / **Jayson**).
+   - **Real desk setup & natural lighting retained across all accounts**, adapting female accounts (e.g., **Mary Jane**)
+     **only** with **naturally feminine slender hands** whenever hands appear (no lighting shift;
+     warm-amber lighting & natural masculine hands for **Armando** / **Jayson**).
    - **Creamy `85mm f/1.2` background bokeh**, strong subject pop, **spotless dust/lint/smudge
      removal** (`--clean-dust`), and **$0 photorealistic AI upscaling (`4x_NMKD-Siax_200k` + DSLR
      micro-texture finish via `upscale_thumbnails.py` / `generate_thumbnails.py --upscale` /
