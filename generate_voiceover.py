@@ -20,6 +20,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -275,6 +276,13 @@ def distribute_words_fallback(transcript: str, duration_sec: float) -> list[dict
     return cues
 
 
+def clean_subtitle_word(word: str) -> str:
+    """Normalize a spoken word for minimalist subtitles: lowercase, strip special chars except in-word hyphens."""
+    cleaned = re.sub(r"[^0-9a-zA-Z\-]", "", str(word).lower())
+    cleaned = re.sub(r"-{2,}", "-", cleaned).strip("-")
+    return cleaned
+
+
 def build_word_cues_no_spacers(
     raw_cues: list[dict],
     *,
@@ -285,14 +293,14 @@ def build_word_cues_no_spacers(
 ) -> list[dict]:
     """Normalize per-word cues and eliminate blank spacer gaps between consecutive words.
 
+    Words are normalized to lowercase with special characters removed (preserving hyphens inside words).
     When `max_bridge_gap_sec` is `None` (default for "word by word without spacers"), every word
-    transitions immediately into the next word with zero blank gap between words. Set
-    `max_bridge_gap_sec` (e.g. `0.65`) if you want long inter-scene pauses to clear the screen.
+    transitions immediately into the next word with zero blank gap between words.
     """
     scale = tempo if tempo and tempo > 0 else 1.0
     cues: list[dict] = []
     for item in raw_cues:
-        w = str(item.get("word") or "").strip()
+        w = clean_subtitle_word(str(item.get("word") or ""))
         if not w:
             continue
         s = offset_sec + max(0.0, float(item.get("start_sec", 0.0))) / scale
@@ -362,11 +370,11 @@ def write_word_ass(
     *,
     play_res_x: int = 1080,
     play_res_y: int = 1920,
-    font_name: str = "DejaVu Sans",
-    font_size: int = 74,
+    font_name: str = "Inter",
+    font_size: int = 64,
     margin_v: int = 470,
 ) -> Path:
-    """Write clean TikTok-styled 1-word-at-a-time ASS subtitles in the lower-middle safe zone."""
+    """Write minimalist 1-word-at-a-time ASS subtitles: lowercase, no letter border, dark translucent box shadow."""
     header = "\n".join(
         [
             "[Script Info]",
@@ -377,8 +385,8 @@ def write_word_ass(
             "",
             "[V4+ Styles]",
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-            # Bold white text, crisp black outline, soft shadow, bottom-center (Alignment=2) lifted to safe zone
-            f"Style: TikTokWord,{font_name},{font_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,90,90,{margin_v},1",
+            # Minimalist white Inter text, NO letter border, translucent dark box (BorderStyle=3, Outline=16 padding) + subtle shadow
+            f"Style: TikTokWord,{font_name},{font_size},&H00FFFFFF,&H00FFFFFF,&H59000000,&H99000000,0,0,0,0,100,100,1,0,3,16,3,2,90,90,{margin_v},1",
             "",
             "[Events]",
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",

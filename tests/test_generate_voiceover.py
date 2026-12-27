@@ -155,10 +155,18 @@ class TestGenerateVoiceover(unittest.TestCase):
 
         bridged = generate_voiceover.build_word_cues_no_spacers(raw_cues, offset_sec=0.25)
         self.assertEqual(len(bridged), 3)
+        self.assertEqual([c["word"] for c in bridged], ["solid", "pang", "daily"])
         # Zero blank spacers between every consecutive word
         for i in range(len(bridged) - 1):
             self.assertEqual(bridged[i]["end_sec"], bridged[i + 1]["start_sec"])
         self.assertAlmostEqual(bridged[0]["start_sec"], 0.30, places=3)
+
+        # Verify punctuation stripping while preserving in-word dashes
+        self.assertEqual(generate_voiceover.clean_subtitle_word("Clean,"), "clean")
+        self.assertEqual(generate_voiceover.clean_subtitle_word("texture!"), "texture")
+        self.assertEqual(generate_voiceover.clean_subtitle_word("'tong"), "tong")
+        self.assertEqual(generate_voiceover.clean_subtitle_word("Pang-araw-araw."), "pang-araw-araw")
+        self.assertEqual(generate_voiceover.clean_subtitle_word("—"), "")
 
     def test_word_srt_ass_and_ffmpeg_subtitle_burn_in(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -174,9 +182,9 @@ class TestGenerateVoiceover(unittest.TestCase):
 
             cues = generate_voiceover.build_word_cues_no_spacers(
                 [
-                    {"word": "Clean", "start_sec": 0.1, "end_sec": 0.4},
-                    {"word": "pang", "start_sec": 0.6, "end_sec": 0.8},
-                    {"word": "daily", "start_sec": 1.0, "end_sec": 1.4},
+                    {"word": "Clean,", "start_sec": 0.1, "end_sec": 0.4},
+                    {"word": "pang-araw-araw!", "start_sec": 0.6, "end_sec": 0.8},
+                    {"word": "Daily.", "start_sec": 1.0, "end_sec": 1.4},
                 ]
             )
             generate_voiceover.write_word_srt(cues, srt)
@@ -185,8 +193,10 @@ class TestGenerateVoiceover(unittest.TestCase):
             srt_text = srt.read_text(encoding="utf-8")
             ass_text = ass.read_text(encoding="utf-8")
             self.assertIn("00:00:00,100 --> 00:00:00,600", srt_text)
-            self.assertIn("TikTokWord", ass_text)
-            self.assertIn("Dialogue: 0,0:00:00.10,0:00:00.60,TikTokWord", ass_text)
+            self.assertIn("\nclean\n", srt_text)
+            self.assertIn("\npang-araw-araw\n", srt_text)
+            self.assertIn("TikTokWord,Inter,64", ass_text)
+            self.assertIn("Dialogue: 0,0:00:00.10,0:00:00.60,TikTokWord,,0,0,0,,clean", ass_text)
 
             mux_res = generate_voiceover.mux_voiceover_into_video(
                 vid, wav, out_sub, burn_ass_path=ass
