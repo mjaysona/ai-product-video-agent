@@ -25,6 +25,13 @@ interface EditorState {
   duplicateClip: (idx: number) => number | null;
   deleteClip: (idx: number) => number | null;
   nudgeClipTime: (idx: number, field: 'start' | 'end', delta: number) => boolean;
+  snapshotForTrim: () => void;
+  setClipEdgeLive: (
+    idx: number,
+    field: 'start' | 'end',
+    nextVal: number,
+    maxDuration?: number
+  ) => number | null;
   setClipSpeed: (idx: number, speed: number) => void;
   setTransitionAfter: (idx: number, tr: TransitionKey) => void;
   applyTransitionToAll: (tr: TransitionKey) => void;
@@ -58,7 +65,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   future: [],
   selectedClipIdx: 0,
   activeTransitionIdx: null,
-  zoomPxPerSec: 58,
+  zoomPxPerSec: 68,
   isDirty: false,
   isMuted: false,
 
@@ -80,7 +87,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setActiveTransitionIdx: (idx) => set({ activeTransitionIdx: idx }),
 
   setZoomPxPerSec: (px) =>
-    set({ zoomPxPerSec: Math.max(22, Math.min(160, Math.round(px))) }),
+    set({ zoomPxPerSec: Math.max(22, Math.min(240, Math.round(px))) }),
 
   setIsMuted: (muted) => set({ isMuted: muted }),
 
@@ -138,6 +145,34 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const next = state.clips.map((c, i) => (i === idx ? { ...c, [field]: nextVal } : c));
     set(pushHistory(state, next, idx));
     return true;
+  },
+
+  snapshotForTrim: () =>
+    set((state) => ({
+      history: [...state.history.slice(-(MAX_HISTORY - 1)), cloneClips(state.clips)],
+      future: [],
+    })),
+
+  setClipEdgeLive: (idx, field, rawVal, maxDuration) => {
+    const state = get();
+    const clip = state.clips[idx];
+    if (!clip) return null;
+    const upperBound =
+      typeof maxDuration === 'number' && Number.isFinite(maxDuration) && maxDuration > 0
+        ? maxDuration
+        : 600;
+    const rounded = Math.round(rawVal * 20) / 20; // 0.05s precision
+    let clamped = rounded;
+    if (field === 'start') {
+      clamped = Math.max(0, Math.min(clip.end - 0.25, rounded));
+    } else {
+      clamped = Math.max(clip.start + 0.25, Math.min(upperBound, rounded));
+    }
+    clamped = Number(clamped.toFixed(2));
+    if (Math.abs(clip[field] - clamped) < 0.005) return clamped;
+    const next = state.clips.map((c, i) => (i === idx ? { ...c, [field]: clamped } : c));
+    set({ clips: next, isDirty: true });
+    return clamped;
   },
 
   setClipSpeed: (idx, speed) => {
