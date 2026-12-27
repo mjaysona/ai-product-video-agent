@@ -370,11 +370,11 @@ def write_word_ass(
     *,
     play_res_x: int = 1080,
     play_res_y: int = 1920,
-    font_name: str = "Inter",
-    font_size: int = 64,
+    font_name: str = "Inter Medium",
+    font_size: int = 68,
     margin_v: int = 470,
 ) -> Path:
-    """Write minimalist 1-word-at-a-time ASS subtitles: lowercase, no letter border, dark translucent box shadow."""
+    """Write minimalist 1-word-at-a-time ASS subtitles: razor-sharp lowercase Inter + soft diffused dark drop shadow (no border, no box fill)."""
     header = "\n".join(
         [
             "[Script Info]",
@@ -385,8 +385,10 @@ def write_word_ass(
             "",
             "[V4+ Styles]",
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-            # Minimalist white Inter text, NO letter border, translucent dark box (BorderStyle=3, Outline=16 padding) + subtle shadow
-            f"Style: TikTokWord,{font_name},{font_size},&H00FFFFFF,&H00FFFFFF,&H59000000,&H99000000,0,0,0,0,100,100,1,0,3,16,3,2,90,90,{margin_v},1",
+            # Layer 0: soft diffused dark drop shadow behind letters (no hard outline, no box fill)
+            f"Style: TikTokShadow,{font_name},{font_size},&HFF000000,&HFF000000,&H45000000,&H45000000,0,0,0,0,100,100,1,0,1,8,0,2,90,90,{margin_v},1",
+            # Layer 1: razor-sharp pure white minimalist text on top (Outline=0, Shadow=0)
+            f"Style: TikTokWord,{font_name},{font_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,0,0,2,90,90,{margin_v},1",
             "",
             "[Events]",
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -395,8 +397,15 @@ def write_word_ass(
     events: list[str] = []
     for c in cues:
         escaped = c["word"].replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+        start_ts = _fmt_ass_time(c["start_sec"])
+        end_ts = _fmt_ass_time(c["end_sec"])
+        # Soft blurred dark shadow underneath (Layer 0)
         events.append(
-            f"Dialogue: 0,{_fmt_ass_time(c['start_sec'])},{_fmt_ass_time(c['end_sec'])},TikTokWord,,0,0,0,,{escaped}"
+            f"Dialogue: 0,{start_ts},{end_ts},TikTokShadow,,0,0,0,,{{\\blur14\\yshad4}}{escaped}"
+        )
+        # Razor-sharp white Inter text cleanly on top (Layer 1)
+        events.append(
+            f"Dialogue: 1,{start_ts},{end_ts},TikTokWord,,0,0,0,,{escaped}"
         )
     ass_path.parent.mkdir(parents=True, exist_ok=True)
     ass_path.write_text(header + "\n" + "\n".join(events) + "\n", encoding="utf-8")

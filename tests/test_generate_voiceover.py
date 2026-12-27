@@ -195,8 +195,9 @@ class TestGenerateVoiceover(unittest.TestCase):
             self.assertIn("00:00:00,100 --> 00:00:00,600", srt_text)
             self.assertIn("\nclean\n", srt_text)
             self.assertIn("\npang-araw-araw\n", srt_text)
-            self.assertIn("TikTokWord,Inter,64", ass_text)
-            self.assertIn("Dialogue: 0,0:00:00.10,0:00:00.60,TikTokWord,,0,0,0,,clean", ass_text)
+            self.assertIn("TikTokShadow,Inter Medium,68", ass_text)
+            self.assertIn("TikTokWord,Inter Medium,68", ass_text)
+            self.assertIn("Dialogue: 1,0:00:00.10,0:00:00.60,TikTokWord,,0,0,0,,clean", ass_text)
 
             mux_res = generate_voiceover.mux_voiceover_into_video(
                 vid, wav, out_sub, burn_ass_path=ass
