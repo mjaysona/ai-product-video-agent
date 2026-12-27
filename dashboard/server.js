@@ -59,15 +59,171 @@ const MULTIPART_CHUNK_SIZE = 10 * 1024 * 1024;
 const MAX_STREAM_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB (well under Cloud Run's 32 MiB response cap)
 
 const app = express();
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
 
-// Public Firebase Web SDK config (safe client config)
+// ---- Single Source of Truth Allowlist (Firestore: /allowed_users/<lowercase_email>) ----
+
+const SESSION_COOKIE_NAME = '__session';
+const SESSION_MAX_AGE_MS = 5 * 24 * 60 * 60 * 1000; // 5 days
+const ALLOWLIST_CACHE_TTL_MS = 30_000;
+const allowlistCache = new Map(); // email -> { allowed, role, expiresAt }
+
+async function getAllowlistRecord(email, { bypassCache = false } = {}) {
+  const normalized = String(email || '').trim().toLowerCase();
+  if (!normalized) return { allowed: false, role: null };
+  const now = Date.now();
+  if (!bypassCache) {
+    const cached = allowlistCache.get(normalized);
+    if (cached && cached.expiresAt > now) {
+      return { allowed: cached.allowed, role: cached.role };
+    }
+  }
+  const snap = await adminDb.collection('allowed_users').doc(normalized).get();
+  const data = snap.exists ? snap.data() || {} : null;
+  const allowed = Boolean(snap.exists && data && data.enabled !== false);
+  const role = allowed ? String(data.role || 'viewer').toLowerCase() : null;
+  allowlistCache.set(normalized, { allowed, role, expiresAt: now + ALLOWLIST_CACHE_TTL_MS });
+  return { allowed, role };
+}
+
+function readCookie(req, name) {
+  const raw = req.headers.cookie || '';
+  if (!raw) return '';
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return part.slice(eq + 1).trim();
+      }
+    }
+  }
+  return '';
+}
+
+function buildSessionCookieHeader(value, maxAgeSec, req) {
+  const isSecure = Boolean(process.env.K_SERVICE || req.secure || req.headers['x-forwarded-proto'] === 'https');
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(value)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSec}`,
+  ];
+  if (isSecure) parts.push('Secure');
+  return parts.join('; ');
+}
+
+async function authenticateRequest(req, { bypassCache = false } = {}) {
+  const authHeader = req.headers.authorization || '';
+  let decoded = null;
+  if (authHeader.startsWith('Bearer ')) {
+    const idToken = authHeader.slice(7).trim();
+    if (idToken) {
+      decoded = await adminAuth.verifyIdToken(idToken);
+    }
+  } else {
+    const sessionCookie = readCookie(req, SESSION_COOKIE_NAME);
+    if (sessionCookie) {
+      decoded = await adminAuth.verifySessionCookie(sessionCookie, false);
+    }
+  }
+  if (!decoded) {
+    const err = new Error('Please sign in with Google first.');
+    err.status = 401;
+    throw err;
+  }
+  const email = (decoded.email || '').trim().toLowerCase();
+  if (!decoded.email_verified || !email) {
+    const err = new Error('A verified Google email is required.');
+    err.status = 403;
+    throw err;
+  }
+  const record = await getAllowlistRecord(email, { bypassCache });
+  if (!record.allowed) {
+    const err = new Error('You do not have permission to access this page.');
+    err.status = 403;
+    throw err;
+  }
+  return { decoded, email, role: record.role };
+}
+
+async function requireAllowedUser(req, res, next) {
+  try {
+    req.studioAuth = await authenticateRequest(req);
+    return next();
+  } catch (err) {
+    const status = err.status || 401;
+    if (status === 401) {
+      res.setHeader('Set-Cookie', buildSessionCookieHeader('', 0, req));
+    }
+    return res.status(status).json({ error: err.message || 'Authentication required.' });
+  }
+}
+
+// Public Firebase Web SDK config (safe client config needed before Google Sign-In)
 app.get('/firebase-applet-config.json', (_req, res) => {
   res.json(firebaseConfig);
 });
 
-// Read-only catalog preview so first-time visitors see the board before sign-in
-app.get('/api/catalog/preview', (_req, res) => {
+// Exchange verified Firebase Google ID token for an HttpOnly session cookie after allowlist check
+app.post('/api/auth/session', async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ allowed: false, error: 'Missing Google sign-in token.' });
+    }
+    const idToken = authHeader.slice(7).trim();
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    const email = (decoded.email || '').trim().toLowerCase();
+    if (!decoded.email_verified || !email) {
+      res.setHeader('Set-Cookie', buildSessionCookieHeader('', 0, req));
+      return res.status(403).json({
+        allowed: false,
+        email: email || null,
+        error: 'A verified Google email is required.',
+      });
+    }
+    const record = await getAllowlistRecord(email, { bypassCache: true });
+    if (!record.allowed) {
+      res.setHeader('Set-Cookie', buildSessionCookieHeader('', 0, req));
+      return res.status(403).json({
+        allowed: false,
+        email,
+        error: 'You do not have permission to access this page.',
+      });
+    }
+    const sessionCookie = await adminAuth.createSessionCookie(idToken, {
+      expiresIn: SESSION_MAX_AGE_MS,
+    });
+    res.setHeader(
+      'Set-Cookie',
+      buildSessionCookieHeader(sessionCookie, Math.floor(SESSION_MAX_AGE_MS / 1000), req)
+    );
+    return res.json({
+      allowed: true,
+      email,
+      role: record.role,
+    });
+  } catch (err) {
+    console.error('Auth session error:', err);
+    res.setHeader('Set-Cookie', buildSessionCookieHeader('', 0, req));
+    return res.status(401).json({ allowed: false, error: 'Invalid or expired sign-in token.' });
+  }
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  res.setHeader('Set-Cookie', buildSessionCookieHeader('', 0, req));
+  return res.json({ ok: true });
+});
+
+// Catalog data (allowlisted users only)
+app.get('/api/catalog/preview', requireAllowedUser, (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     products: initialCatalog,
     editorSlugs: Object.keys(editorPlans),
@@ -75,17 +231,18 @@ app.get('/api/catalog/preview', (_req, res) => {
   });
 });
 
-// Editor plans & proxy metadata for a product slug
-app.get('/api/editor/plans/:slug', (req, res) => {
+// Editor plans & proxy metadata for a product slug (allowlisted users only)
+app.get('/api/editor/plans/:slug', requireAllowedUser, (req, res) => {
   const slug = String(req.params.slug || '');
   if (!/^[a-z0-9_-]+$/.test(slug) || !editorPlans[slug]) {
     return res.status(404).json({ error: 'Editor plan not found for this product.' });
   }
+  res.setHeader('Cache-Control', 'no-store');
   return res.json(editorPlans[slug]);
 });
 
-// Direct native thumbnail download (Content-Disposition: attachment)
-app.get('/api/thumbnails/:slug/:filename', (req, res) => {
+// Direct native thumbnail download (allowlisted users only)
+app.get('/api/thumbnails/:slug/:filename', requireAllowedUser, (req, res) => {
   const slug = String(req.params.slug || '');
   const filename = String(req.params.filename || '');
   if (!/^[a-z0-9_-]+$/.test(slug) || !/^[A-Za-z0-9_.-]+\.jpg$/i.test(filename)) {
@@ -96,6 +253,7 @@ app.get('/api/thumbnails/:slug/:filename', (req, res) => {
     return res.status(404).json({ error: 'Thumbnail not found.' });
   }
   res.setHeader('Content-Type', 'image/jpeg');
+  res.setHeader('Cache-Control', 'private, no-store');
   if (req.query.download === '1' || req.query.download === 'true') {
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   }
@@ -121,8 +279,8 @@ function buildBoundedRangeHeader(rawRange) {
   return `bytes=${start}-${Math.max(start, end)}`;
 }
 
-// Stream allowlisted Google Drive MP4s in bounded <= 4 MiB HTTP 206 chunks for native HTML5 playback
-app.get('/api/videos/stream/:driveFileId', async (req, res) => {
+// Stream allowlisted Google Drive MP4s in bounded <= 4 MiB HTTP 206 chunks (allowlisted users only)
+app.get('/api/videos/stream/:driveFileId', requireAllowedUser, async (req, res) => {
   const driveFileId = String(req.params.driveFileId || '');
   if (!/^[A-Za-z0-9_-]+$/.test(driveFileId) || !allowedDriveVideoIds.has(driveFileId)) {
     return res.status(404).json({ error: 'Video not found.' });
@@ -158,7 +316,7 @@ app.get('/api/videos/stream/:driveFileId', async (req, res) => {
     res.status(upstream.status);
     res.setHeader('Content-Type', contentType);
     res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('Cache-Control', 'private, no-store');
     const contentLength = upstream.headers.get('content-length');
     if (contentLength) res.setHeader('Content-Length', contentLength);
     const contentRange = upstream.headers.get('content-range');
@@ -185,17 +343,9 @@ app.get('/api/videos/stream/:driveFileId', async (req, res) => {
 // ---- Owner Auth & Server-Only TikTok Token Store (/tiktok_accounts) ----
 
 async function verifyOwner(req) {
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) {
-    const err = new Error('Please sign in with Google first.');
-    err.status = 401;
-    throw err;
-  }
-  const idToken = header.slice(7).trim();
-  const decoded = await adminAuth.verifyIdToken(idToken);
-  const email = (decoded.email || '').toLowerCase();
-  if (!decoded.email_verified || (OWNER_EMAIL && email !== OWNER_EMAIL)) {
-    const err = new Error('Only the workspace owner can manage TikTok accounts or upload drafts.');
+  const { decoded, role } = await authenticateRequest(req, { bypassCache: true });
+  if (role !== 'owner') {
+    const err = new Error('Only workspace owners can manage TikTok accounts or upload drafts.');
     err.status = 403;
     throw err;
   }
@@ -705,7 +855,15 @@ const distDir = path.join(__dirname, 'dist');
 const distIndexPath = path.join(distDir, 'index.html');
 const mediaDir = path.join(__dirname, 'public', 'media');
 
-app.use('/media', express.static(mediaDir, { maxAge: '7d' }));
+app.use(
+  '/media',
+  requireAllowedUser,
+  (_req, res, next) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    next();
+  },
+  express.static(mediaDir, { etag: false })
+);
 if (fs.existsSync(distIndexPath)) {
   app.use(express.static(distDir));
   app.get('*', (_req, res) => {

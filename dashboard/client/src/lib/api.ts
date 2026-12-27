@@ -6,6 +6,40 @@ import type {
   TikTokStatusPayload,
 } from '@/types/studio';
 
+export interface SessionCheckResponse {
+  allowed: boolean;
+  email?: string | null;
+  role?: string | null;
+  error?: string;
+}
+
+export async function establishSession(idToken: string): Promise<SessionCheckResponse> {
+  const resp = await fetch('/api/auth/session', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const data = (await resp.json().catch(() => ({}))) as SessionCheckResponse;
+  if (resp.ok && data.allowed) {
+    return { allowed: true, email: data.email || null, role: data.role || null };
+  }
+  return {
+    allowed: false,
+    email: data.email || null,
+    error: data.error || 'You do not have permission to access this page.',
+  };
+}
+
+export async function clearSession(): Promise<void> {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch {
+    // Ignore network errors during logout cleanup
+  }
+}
+
 export async function fetchFirebaseConfig(): Promise<FirebaseAppletConfig> {
   const resp = await fetch('/firebase-applet-config.json');
   if (!resp.ok) throw new Error('Failed to load workspace configuration.');
@@ -13,24 +47,26 @@ export async function fetchFirebaseConfig(): Promise<FirebaseAppletConfig> {
 }
 
 export async function fetchCatalogPreview(): Promise<CatalogPreviewResponse> {
-  const resp = await fetch('/api/catalog/preview');
+  const resp = await fetch('/api/catalog/preview', { credentials: 'same-origin' });
   if (!resp.ok) throw new Error('Failed to load product catalog.');
   return resp.json();
 }
 
 export async function fetchEditorPlan(slug: string): Promise<EditorPlanConfig | null> {
   if (!slug) return null;
-  const resp = await fetch(`/api/editor/plans/${encodeURIComponent(slug)}`);
+  const resp = await fetch(`/api/editor/plans/${encodeURIComponent(slug)}`, { credentials: 'same-origin' });
   if (resp.status === 404) return null;
   if (!resp.ok) throw new Error('Failed to load editor plan.');
   return resp.json();
 }
 
-export function useCatalogPreviewQuery() {
+export function useCatalogPreviewQuery(enabled: boolean) {
   return useQuery({
     queryKey: ['catalog-preview'],
     queryFn: fetchCatalogPreview,
+    enabled,
     staleTime: 5 * 60_000,
+    retry: false,
   });
 }
 

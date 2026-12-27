@@ -25,8 +25,12 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isAuthenticated() {
-      return request.auth != null;
+    function isAllowlisted() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/allowed_users/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/allowed_users/$(request.auth.token.email.lower())).data.get('enabled', true) == true;
     }
 
     function hasRequiredFields(fields) {
@@ -92,21 +96,25 @@ service cloud.firestore {
     }
 
     match /products/{productId} {
-      allow get, list: if isAuthenticated()
+      allow get, list: if isAllowlisted()
         && resource.data.ownerId == request.auth.uid;
 
-      allow create: if isAuthenticated()
+      allow create: if isAllowlisted()
         && request.resource.data.ownerId == request.auth.uid
         && productId == request.auth.uid + '_' + request.resource.data.slug
         && isValidProductBoard(request.resource.data);
 
-      allow update: if isAuthenticated()
+      allow update: if isAllowlisted()
         && resource.data.ownerId == request.auth.uid
         && areImmutableFieldsUnchanged(['ownerId', 'slug'])
         && isValidProductBoard(request.resource.data);
 
-      allow delete: if isAuthenticated()
+      allow delete: if isAllowlisted()
         && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /allowed_users/{email} {
+      allow read, write: if false;
     }
 
     match /tiktok_accounts/{docId} {

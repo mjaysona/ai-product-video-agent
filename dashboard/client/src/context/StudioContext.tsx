@@ -22,6 +22,8 @@ import {
 } from 'firebase/firestore';
 import { toast } from 'sonner';
 import {
+  clearSession,
+  establishSession,
   fetchFirebaseConfig,
   useCatalogPreviewQuery,
   useTikTokStatusQuery,
@@ -31,6 +33,8 @@ import {
 import { getPostDurations } from '@/lib/utils';
 import type { DurationCut, PostItem, Product, TikTokStatusPayload } from '@/types/studio';
 
+export type AccessStatus = 'loading' | 'unauthenticated' | 'denied' | 'allowed';
+
 interface BannerState {
   message: string;
   showOpenBrowser: boolean;
@@ -39,6 +43,9 @@ interface BannerState {
 interface StudioContextValue {
   user: User | null;
   authReady: boolean;
+  accessStatus: AccessStatus;
+  deniedEmail: string | null;
+  userRole: string | null;
   products: Product[];
   editorSlugs: Set<string>;
   loadingCatalog: boolean;
@@ -77,28 +84,34 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const catalogQuery = useCatalogPreviewQuery();
-  const previewCatalog = useMemo<Product[]>(
-    () =>
-      (catalogQuery.data?.products || []).map((item) => ({
-        ...item,
-        slug: item.slug || item.id || '',
-        _docId: null,
-      })),
-    [catalogQuery.data]
-  );
-
-  const editorSlugs = useMemo(
-    () => new Set<string>(catalogQuery.data?.editorSlugs || []),
-    [catalogQuery.data]
-  );
-
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [accessStatus, setAccessStatus] = useState<AccessStatus>('loading');
+  const [deniedEmail, setDeniedEmail] = useState<string | null>(null);
+  const [userRole, setUserRole] = useState<string | null>(null);
   const [firestoreProducts, setFirestoreProducts] = useState<Product[] | null>(null);
   const [banner, setBannerState] = useState<BannerState | null>(null);
   const [tiktokModalOpen, setTikTokModalOpen] = useState(false);
   const [uploadingKeys, setUploadingKeys] = useState<Set<string>>(() => new Set());
+
+  const isAllowed = accessStatus === 'allowed';
+  const catalogQuery = useCatalogPreviewQuery(isAllowed);
+  const previewCatalog = useMemo<Product[]>(
+    () =>
+      isAllowed
+        ? (catalogQuery.data?.products || []).map((item) => ({
+            ...item,
+            slug: item.slug || item.id || '',
+            _docId: null,
+          }))
+        : [],
+    [catalogQuery.data, isAllowed]
+  );
+
+  const editorSlugs = useMemo(
+    () => (isAllowed ? new Set<string>(catalogQuery.data?.editorSlugs || []) : new Set<string>()),
+    [catalogQuery.data, isAllowed]
+  );
 
   const authRef = useRef<Auth | null>(null);
   const dbRef = useRef<Firestore | null>(null);
@@ -122,7 +135,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     return current.getIdToken();
   }, []);
 
-  const tiktokStatusQuery = useTikTokStatusQuery(getIdToken, Boolean(user));
+  const tiktokStatusQuery = useTikTokStatusQuery(getIdToken, Boolean(user && isAllowed && userRole === 'owner'));
   const uploadDraftMutation = useUploadDraftMutation(getIdToken);
 
   const ensureSignedIn = useCallback(async (): Promise<User | null> => {
@@ -133,7 +146,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       setBanner('Sign in opens in a browser tab when viewed inside an embedded preview.', true);
     }
     try {
-      const cred = await signInWithPopup(auth, new GoogleAuthProvider());
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const cred = await signInWithPopup(auth, provider);
       clearBanner();
       return cred.user;
     } catch (err: unknown) {
@@ -159,6 +174,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   }, [clearBanner, setBanner]);
 
   const signOutUser = useCallback(async () => {
+    await clearSession();
+    setFirestoreProducts(null);
+    setUserRole(null);
+    setDeniedEmail(null);
+    setAccessStatus('unauthenticated');
     if (!authRef.current) return;
     await signOut(authRef.current);
     toast.success('Signed out');
@@ -171,7 +191,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     tiktokStatusQuery.refetch();
   }, [ensureSignedIn, tiktokStatusQuery]);
 
-  // Initialize Firebase once
+  // Initialize Firebase once & verify signed-in user against allowed_users
   useEffect(() => {
     let active = true;
     let unsubAuth: (() => void) | null = null;
@@ -186,22 +206,50 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         authRef.current = auth;
         dbRef.current = db;
 
-        unsubAuth = onAuthStateChanged(auth, (nextUser) => {
+        unsubAuth = onAuthStateChanged(auth, async (nextUser) => {
+          if (!active) return;
           setUser(nextUser);
           setAuthReady(true);
           if (!nextUser) {
             setFirestoreProducts(null);
-            setBanner(
-              'Sign in with Google to save your checks, timeline edits, used flags, and upload TikTok drafts.',
-              false
-            );
-          } else {
-            clearBanner();
+            setUserRole(null);
+            setDeniedEmail(null);
+            setAccessStatus('unauthenticated');
+            await clearSession();
+            return;
+          }
+
+          setAccessStatus('loading');
+          try {
+            const idToken = await nextUser.getIdToken(true);
+            const check = await establishSession(idToken);
+            if (!active) return;
+            if (check.allowed) {
+              setDeniedEmail(null);
+              setUserRole(check.role || 'viewer');
+              setAccessStatus('allowed');
+              clearBanner();
+            } else {
+              setFirestoreProducts(null);
+              setUserRole(null);
+              setDeniedEmail(check.email || nextUser.email || null);
+              setAccessStatus('denied');
+            }
+          } catch (err) {
+            console.error('Allowlist verification error:', err);
+            if (!active) return;
+            setFirestoreProducts(null);
+            setUserRole(null);
+            setDeniedEmail(nextUser.email || null);
+            setAccessStatus('denied');
           }
         });
       })
       .catch((err) => {
         console.error('Firebase init error:', err);
+        if (!active) return;
+        setAuthReady(true);
+        setAccessStatus('unauthenticated');
         setBanner('Failed to initialize workspace. Please reload the page.', false);
       });
 
@@ -211,9 +259,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     };
   }, [clearBanner, setBanner]);
 
-  // Subscribe to owner-scoped Firestore products when signed in & catalog is loaded
+  // Subscribe to owner-scoped Firestore products ONLY when allowlisted & catalog is loaded
   useEffect(() => {
-    if (!user || !dbRef.current || previewCatalog.length === 0) return;
+    if (!user || !isAllowed || !dbRef.current || previewCatalog.length === 0) return;
     const db = dbRef.current;
     const q = query(collection(db, 'products'), where('ownerId', '==', user.uid));
     let seededOnce = false;
@@ -274,7 +322,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     );
 
     return () => unsub();
-  }, [user, previewCatalog.length, setBanner]);
+  }, [user, isAllowed, previewCatalog.length, setBanner]);
 
   const updateProductFields = useCallback(
     async (product: Product, patch: Partial<Product>): Promise<boolean> => {
@@ -371,12 +419,19 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     [clearBanner, ensureSignedIn, openTikTokModal, setBanner, uploadDraftMutation]
   );
 
-  const products = firestoreProducts && firestoreProducts.length > 0 ? firestoreProducts : previewCatalog;
+  const products = isAllowed
+    ? firestoreProducts && firestoreProducts.length > 0
+      ? firestoreProducts
+      : previewCatalog
+    : [];
 
   const value = useMemo<StudioContextValue>(
     () => ({
       user,
       authReady,
+      accessStatus,
+      deniedEmail,
+      userRole,
       products,
       editorSlugs,
       loadingCatalog: catalogQuery.isLoading,
@@ -395,10 +450,12 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       triggerDirectDraftUpload,
     }),
     [
+      accessStatus,
       authReady,
       banner,
       catalogQuery.isLoading,
       clearBanner,
+      deniedEmail,
       editorSlugs,
       ensureSignedIn,
       getIdToken,
@@ -412,6 +469,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       updateProductFields,
       uploadingKeys,
       user,
+      userRole,
     ]
   );
 
