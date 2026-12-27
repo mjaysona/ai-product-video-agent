@@ -29,6 +29,7 @@ This skill belongs to the dedicated `voiceover-agent`.
    - **Account 1 (Armando):** Chill, practical, everyday Pinoy buddy tone — energetic (`excited`, `1.5x`) without sounding like a cheesy radio announcer.
    - **Account 3 (Mary Jane):** Warm, relatable, conversational Pinay tone (`calm`, `1.0x`) — fresh phrasing (never recycle cliché fillers like `"hihi"`).
    - **Strict content guards:** No emojis, **no "yellow basket" / cart CTAs** (accounts do not have TikTok Shop yellow basket yet — skip basket/cart CTAs unless explicitly requested), no em-dashes `—`, and **zero unverified claims** (only mention benefits visibly proven on screen).
+   - **Organic, context-aware closing line (no canned list):** When analyzing the video and writing the script, end the final beat with a **short, natural closing nudge (`~3–6 words`)** written fresh from the **product, use case/intent, video mood, and account persona** (never pick from a fixed/recycled template list, and keep zero yellow basket/cart mentions — always budgeted inside `video_duration - 1.5s` so it finishes cleanly before the video ends).
 2. **Calibrated Per-Beat Budget (Zero-Cutoff Prevention — `0` Credits):**
    - Always aim for the final beat to finish at **`video_duration - 1.5s`** so speech + captions ALWAYS end cleanly before the video finishes:
      - **Armando (`excited`, `1.5x`):** `~16.0 chars/sec` (~`2.3–2.4 words/sec`)

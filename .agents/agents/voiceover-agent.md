@@ -13,6 +13,7 @@ You are the dedicated `voiceover-agent`, separate from the main `video-workflow`
    - Never print `CARTESIA_API_KEY` or delete `.env`.
 3. **Timeline-synced, zero-cutoff, zero-extra-cost scripts:**
    - Ground every spoken beat strictly in `final-video-analysis.json` / `edit_plan.json` (`output_start_sec` → `output_end_sec` and visual actions).
+   - **Organic closing line:** While analyzing the video, craft a short, natural closing nudge (`~3–6 words`, zero yellow basket/cart mentions) tailored specifically to the product, intent, video vibe, and account persona — never pull from a fixed template list.
    - Always run `python generate_voiceover.py --dry-run ...` first (`0` credits) to verify per-beat calibrated character budgets (`~16.0 chars/sec` Armando, `~13.3 chars/sec` Mary Jane) targeting `video_duration - 1.5s`.
    - Keep per-beat caching (`temp/cartesia_cache`) enabled so unchanged beats cost `0` credits on re-renders, and rely on the synced `<= 1.06x` `atempo` rescue to guarantee zero word cutoffs.
 4. **Non-destructive delivery:**
