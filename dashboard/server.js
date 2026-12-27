@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -105,6 +106,51 @@ function readCookie(req, name) {
   return '';
 }
 
+let cachedSessionSecretPromise = null;
+
+async function getSessionSecret() {
+  if (cachedSessionSecretPromise) return cachedSessionSecretPromise;
+  cachedSessionSecretPromise = (async () => {
+    const docRef = adminDb.collection('_internal').doc('session_secret');
+    const snap = await docRef.get();
+    const existing = snap.exists ? snap.data()?.key : null;
+    if (typeof existing === 'string' && existing.length >= 32) {
+      return existing;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    await docRef.set(
+      { key: generated, createdAt: new Date().toISOString() },
+      { merge: true }
+    );
+    return generated;
+  })().catch((err) => {
+    cachedSessionSecretPromise = null;
+    throw err;
+  });
+  return cachedSessionSecretPromise;
+}
+
+async function signSessionToken(payloadObj) {
+  const secret = await getSessionSecret();
+  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
+  return `${payloadB64}.${sig}`;
+}
+
+async function verifySignedSessionToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const [payloadB64, sig] = token.split('.', 2);
+  if (!payloadB64 || !sig) return null;
+  const secret = await getSessionSecret();
+  const expected = crypto.createHmac('sha256', secret).update(payloadB64).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  if (!parsed || typeof parsed.exp !== 'number' || Date.now() > parsed.exp) return null;
+  return parsed;
+}
+
 function buildSessionCookieHeader(value, maxAgeSec, req) {
   const isSecure = Boolean(process.env.K_SERVICE || req.secure || req.headers['x-forwarded-proto'] === 'https');
   const parts = [
@@ -129,7 +175,7 @@ async function authenticateRequest(req, { bypassCache = false } = {}) {
   } else {
     const sessionCookie = readCookie(req, SESSION_COOKIE_NAME);
     if (sessionCookie) {
-      decoded = await adminAuth.verifySessionCookie(sessionCookie, false);
+      decoded = await verifySignedSessionToken(sessionCookie);
     }
   }
   if (!decoded) {
@@ -170,7 +216,7 @@ app.get('/firebase-applet-config.json', (_req, res) => {
   res.json(firebaseConfig);
 });
 
-// Exchange verified Firebase Google ID token for an HttpOnly session cookie after allowlist check
+// Exchange verified Firebase Google ID token for an HttpOnly HMAC session cookie after allowlist check
 app.post('/api/auth/session', async (req, res) => {
   try {
     const authHeader = req.headers.authorization || '';
@@ -197,12 +243,15 @@ app.post('/api/auth/session', async (req, res) => {
         error: 'You do not have permission to access this page.',
       });
     }
-    const sessionCookie = await adminAuth.createSessionCookie(idToken, {
-      expiresIn: SESSION_MAX_AGE_MS,
+    const sessionToken = await signSessionToken({
+      uid: decoded.uid,
+      email,
+      email_verified: true,
+      exp: Date.now() + SESSION_MAX_AGE_MS,
     });
     res.setHeader(
       'Set-Cookie',
-      buildSessionCookieHeader(sessionCookie, Math.floor(SESSION_MAX_AGE_MS / 1000), req)
+      buildSessionCookieHeader(sessionToken, Math.floor(SESSION_MAX_AGE_MS / 1000), req)
     );
     return res.json({
       allowed: true,

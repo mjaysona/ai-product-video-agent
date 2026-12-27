@@ -30,10 +30,12 @@ function RootLayout() {
     select: (s) => s.location.pathname.startsWith('/editor'),
   });
 
+  const lockViewport = isEditor || accessStatus !== 'allowed';
+
   React.useEffect(() => {
     const html = document.documentElement;
     const body = document.body;
-    if (isEditor && accessStatus === 'allowed') {
+    if (lockViewport) {
       html.style.overflow = 'hidden';
       html.style.overscrollBehavior = 'none';
       body.style.overflow = 'hidden';
@@ -50,11 +52,11 @@ function RootLayout() {
       body.style.overflow = '';
       body.style.overscrollBehavior = '';
     };
-  }, [isEditor, accessStatus]);
+  }, [lockViewport]);
 
   if (accessStatus === 'loading') {
     return (
-      <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col items-center justify-center p-6">
+      <div className="fixed inset-0 h-[100dvh] w-full overflow-hidden overscroll-none bg-zinc-950 text-zinc-100 flex flex-col items-center justify-center p-6">
         <div className="flex flex-col items-center gap-3 text-zinc-400">
           <Loader2 className="w-7 h-7 animate-spin text-emerald-400" />
           <p className="text-sm font-medium">Checking workspace access...</p>
@@ -65,7 +67,7 @@ function RootLayout() {
 
   if (accessStatus === 'unauthenticated') {
     return (
-      <div className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-6">
+      <div className="fixed inset-0 h-[100dvh] w-full overflow-hidden overscroll-none bg-zinc-950 text-zinc-100 flex items-center justify-center p-6">
         <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/90 p-7 shadow-2xl space-y-5 text-center">
           <div className="mx-auto w-12 h-12 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
             <Lock className="w-6 h-6 text-emerald-400" />
@@ -98,7 +100,7 @@ function RootLayout() {
 
   if (accessStatus === 'denied') {
     return (
-      <div className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-6">
+      <div className="fixed inset-0 h-[100dvh] w-full overflow-hidden overscroll-none bg-zinc-950 text-zinc-100 flex items-center justify-center p-6">
         <div className="w-full max-w-md rounded-2xl border border-red-500/30 bg-zinc-900/90 p-7 shadow-2xl space-y-5 text-center">
           <div className="mx-auto w-12 h-12 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center">
             <ShieldAlert className="w-6 h-6 text-red-400" />
