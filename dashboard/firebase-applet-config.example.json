@@ -1,0 +1,11 @@
+{
+  "apiKey": "YOUR_FIREBASE_WEB_API_KEY",
+  "appId": "1:000000000000:web:example00000000000000",
+  "authDomain": "your-project-id.firebaseapp.com",
+  "messagingSenderId": "000000000000",
+  "projectId": "your-project-id",
+  "projectNumber": "000000000000",
+  "storageBucket": "your-project-id.firebasestorage.app",
+  "version": "1",
+  "firestoreDatabaseId": "(default)"
+}

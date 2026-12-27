@@ -10,9 +10,16 @@ import { getFirestore } from 'firebase-admin/firestore';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const firebaseConfig = JSON.parse(
-  fs.readFileSync(path.join(__dirname, 'firebase-applet-config.json'), 'utf8')
-);
+const firebaseConfigPath = path.join(__dirname, 'firebase-applet-config.json');
+const firebaseConfig = process.env.FIREBASE_APPLET_CONFIG_JSON
+  ? JSON.parse(process.env.FIREBASE_APPLET_CONFIG_JSON)
+  : fs.existsSync(firebaseConfigPath)
+    ? JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8'))
+    : (() => {
+        throw new Error(
+          'Missing dashboard/firebase-applet-config.json (copy firebase-applet-config.example.json or set FIREBASE_APPLET_CONFIG_JSON).'
+        );
+      })();
 const initialCatalog = JSON.parse(
   fs.readFileSync(path.join(__dirname, 'data', 'initial-catalog.json'), 'utf8')
 );

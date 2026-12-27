@@ -7,3 +7,4 @@ coverage/
 bun.lock
 public/media/thumbnails/
 public/media/clip_thumbs/
+firebase-applet-config.json
