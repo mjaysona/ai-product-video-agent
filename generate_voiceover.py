@@ -42,6 +42,7 @@ DEFAULT_TAIL_MARGIN_SEC = 0.55
 DEFAULT_BUDGET_TAIL_SEC = 1.50
 MAX_ATEMPO_FIT = 1.15
 MAX_RESCUE_ATEMPO = 1.06
+DEFAULT_MAX_SILENCE_HOLD_SEC = 1.0
 DEFAULT_CACHE_DIR = Path("temp/cartesia_cache")
 
 # Locked-in per-account Cartesia defaults (Normal 20-45s videos for Armando & Mary Jane; Jayson stays visual-only)
@@ -361,14 +362,16 @@ def build_word_cues_no_spacers(
     *,
     offset_sec: float = 0.0,
     tempo: float = 1.0,
-    max_bridge_gap_sec: float | None = None,
+    max_bridge_gap_sec: float | None = DEFAULT_MAX_SILENCE_HOLD_SEC,
     max_end_sec: float | None = None,
 ) -> list[dict]:
-    """Normalize per-word cues and eliminate blank spacer gaps between consecutive words.
+    """Normalize per-word cues with zero-spacer handoffs during speech and auto-clear during long pauses.
 
     Words are normalized to lowercase with special characters removed (preserving hyphens inside words).
-    When `max_bridge_gap_sec` is `None` (default for "word by word without spacers"), every word
-    transitions immediately into the next word with zero blank gap between words.
+    - If silence between consecutive words is `<= max_bridge_gap_sec` (default `1.0s`), the current word
+      bridges straight into the next word with zero blank gap.
+    - If silence exceeds `max_bridge_gap_sec` (e.g. `> 1.0s` without voice), the subtitle is removed
+      once `max_bridge_gap_sec` seconds of silence have passed until the next spoken word starts.
     """
     scale = tempo if tempo and tempo > 0 else 1.0
     cues: list[dict] = []
@@ -391,6 +394,9 @@ def build_word_cues_no_spacers(
         if gap < 0 or max_bridge_gap_sec is None or gap <= max_bridge_gap_sec:
             # Zero-spacer handoff: current word stays visible right until next word appears
             cur["end_sec"] = nxt["start_sec"]
+        else:
+            # Voice has been silent longer than max_bridge_gap_sec (default 1.0s): remove subtitle after 1.0s
+            cur["end_sec"] = cur["end_sec"] + max_bridge_gap_sec
 
     result: list[dict] = []
     for c in cues:
@@ -1187,7 +1193,7 @@ def main() -> int:
                     shifted_all,
                     offset_sec=0.0,
                     tempo=1.0,
-                    max_bridge_gap_sec=None,  # zero spacers word-by-word!
+                    max_bridge_gap_sec=DEFAULT_MAX_SILENCE_HOLD_SEC,  # remove subtitle after 1.0s without voice
                     max_end_sec=max_end,
                 )
         else:
@@ -1223,7 +1229,7 @@ def main() -> int:
                     res.get("word_cues") or [],
                     offset_sec=args.lead_in,
                     tempo=atempo_est,
-                    max_bridge_gap_sec=None,  # zero spacers word-by-word!
+                    max_bridge_gap_sec=DEFAULT_MAX_SILENCE_HOLD_SEC,  # remove subtitle after 1.0s without voice
                     max_end_sec=max_end,
                 )
 

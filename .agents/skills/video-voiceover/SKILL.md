@@ -36,7 +36,7 @@ This skill belongs to the dedicated `voiceover-agent`.
    - Use natural commas and periods so Cartesia pauses and inflects naturally (the subtitle sanitizer strips punctuation automatically for on-screen display).
 3. **Zero-Spacer Minimalist Word-by-Word Subtitles (`--burn-subtitles --srt-out ...`):**
    - Uses Cartesia `POST /tts/sse` (`add_timestamps: true`, **$0 extra credits**) for exact per-word timings.
-   - Bridges consecutive words with **zero blank gaps/spacers**.
+   - Bridges consecutive words with **zero blank gaps/spacers** during active speech (`<= 1.0s` pause), and **automatically removes the subtitle after `1.0s` without voice** during longer silent pauses until the next spoken word begins.
    - Normalizes every word to **all lowercase** with **special characters stripped** (commas, periods, `!`, `?`, quotes removed — **except hyphens inside words** like `pang-araw-araw` or `d-ring`).
    - Burns razor-sharp minimalist **`Inter Medium`** white text over a **2-layer soft diffused dark drop shadow** (no letter border, no solid rectangle box fill) in the TikTok lower-middle safe zone (`<stem>_VO_SUB.mp4`).
 

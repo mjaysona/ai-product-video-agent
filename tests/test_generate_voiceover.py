@@ -303,6 +303,21 @@ class TestGenerateVoiceover(unittest.TestCase):
             self.assertGreaterEqual(placed[-1]["rescue_atempo"], 1.0)
             self.assertLessEqual(placed[-1]["rescue_atempo"], 1.06)
 
+    def test_long_voice_pause_removes_subtitle_after_one_second(self) -> None:
+        cues = generate_voiceover.build_word_cues_no_spacers(
+            [
+                {"word": "loob", "start_sec": 19.3, "end_sec": 19.7},
+                # 2.9s silence (> 1.0s): subtitle should clear at 19.7 + 1.0 = 20.7s
+                {"word": "may", "start_sec": 22.6, "end_sec": 22.8},
+                # 0.3s short pause (<= 1.0s): should bridge with zero blank gap to 23.1s
+                {"word": "handle", "start_sec": 23.1, "end_sec": 23.5},
+            ]
+        )
+        self.assertEqual(len(cues), 3)
+        self.assertAlmostEqual(cues[0]["end_sec"], 20.7, places=3)
+        self.assertAlmostEqual(cues[1]["start_sec"], 22.6, places=3)
+        self.assertAlmostEqual(cues[1]["end_sec"], 23.1, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()
