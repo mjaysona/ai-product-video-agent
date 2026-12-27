@@ -419,7 +419,7 @@ python upload_to_drive.py \
 
 ## 5. User review & TikTok draft upload (post-render two-step prompt)
 
-Once final rendering (and optional thumbnails / captions / review) is complete:
+Once final rendering (and optional thumbnails / opt-in `voiceover-agent` via `.agents/skills/video-voiceover/SKILL.md` / captions / review) is complete:
 1. Present the finished video path(s) (and Google Drive preview links if uploaded) and prompt the
    user via `ask_question` to **review the rendered videos** before deciding on TikTok upload.
 2. **After** the user confirms they want to upload to TikTok, run `python tiktok_upload.py --list-accounts`
