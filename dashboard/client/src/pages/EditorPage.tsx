@@ -46,8 +46,8 @@ import {
 } from '@/lib/utils';
 import type { EditorClip, TransitionKey } from '@/types/studio';
 
-const HOLD_TO_DRAG_MS = 2000;
-const HOLD_FEEDBACK_DELAY_MS = 200;
+const HOLD_TO_DRAG_MS = 500;
+const HOLD_FEEDBACK_DELAY_MS = 120;
 
 interface TimelineSegment {
   idx: number;

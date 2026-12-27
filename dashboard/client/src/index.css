@@ -60,5 +60,5 @@
 
 .animate-hold-drag {
   transform-origin: left center;
-  animation: holdDragFill 1.8s linear forwards;
+  animation: holdDragFill 0.38s linear forwards;
 }
