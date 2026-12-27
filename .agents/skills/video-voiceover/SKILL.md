@@ -25,25 +25,17 @@ This skill belongs to the dedicated `voiceover-agent`.
 
 1. **Persona voice (Account 1 — Armando):**
    - Calm, practical, everyday Pinoy tone — like recommending a solid find to a barkada.
-   - **No corny radio-announcer hype**, no robotic translations, no emojis, and **zero unverified claims** (only mention benefits visibly proven in the clips — e.g., what fits inside the bag, the hidden pocket, the built-in straw, how it looks when worn).
+   - **No corny radio-announcer hype**, no robotic translations, no emojis, **no "yellow basket" CTAs** (account does not have TikTok Shop yellow basket yet — skip basket/cart CTAs unless explicitly requested), and **zero unverified claims** (only mention benefits visibly proven in the clips — e.g., what fits inside the bag, the hidden pocket, the built-in straw, how it looks when worn).
 2. **Tight pacing budget (never cut off mid-sentence):**
    - Target **~`2.4–2.6 words/sec`** of usable duration (`video_duration - 0.55s` for `0.25s` lead-in and `0.30s` clean tail):
      - `12–15s` Short video → **~26–36 words**
      - `20–25s` Normal video → **~45–60 words**
      - `30–40s` Normal/Long video → **~68–95 words**
    - Use natural commas and periods so Cartesia `sonic-3.6` pauses and inflects like a real person (never send a punctuation-free wall of text).
-3. **Choose Continuous vs. Scene-Timed Mode:**
+3. **Choose Continuous vs. Scene-Timed Mode & Optional Word-by-Word Subtitles:**
    - **Continuous narration (`--text` / `--script-file`):** Best for short `10–25s` punchy clips where one smooth conversational flow feels most human.
-   - **Scene-timed beats (`--segments-json`):** Best for longer demos (`25s+`) where each spoken sentence should land right when a specific clip appears (`start_sec` aligned to `output_start_sec` in `final-video-analysis.json`):
-     ```json
-     {
-       "segments": [
-         { "start_sec": 0.25, "text": "Akala ko maliit lang 'tong sling bag, pero tingnan mo kasya." },
-         { "start_sec": 4.2, "text": "Pasok phone, wallet, powerbank, pati susi, may extra space pa." },
-         { "start_sec": 10.5, "text": "May hidden pocket pa sa likod kaya safe yung important stuff." }
-       ]
-     }
-     ```
+   - **Scene-timed beats (`--segments-json`):** Best for longer demos (`25s+`) where each spoken sentence should land right when a specific clip appears (`start_sec` aligned to `output_start_sec` in `final-video-analysis.json`).
+   - **Word-by-word subtitles with zero spacers (`--burn-subtitles --srt-out ...`):** Uses Cartesia's `POST /tts/sse` (`add_timestamps: true`, **$0 extra credits**) to capture exact per-word timings, bridges consecutive words so there are **zero blank gaps/spacers** between words, and burns bold white-with-outline 1-word-at-a-time captions cleanly into the TikTok lower-middle safe zone (`<stem>_VO_SUB.mp4`).
 
 ## 3. Dry-Run Budget Check & Synthesis
 

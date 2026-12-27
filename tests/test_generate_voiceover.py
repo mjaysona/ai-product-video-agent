@@ -135,7 +135,66 @@ class TestGenerateVoiceover(unittest.TestCase):
             self.assertTrue(out_mp4.exists())
             self.assertEqual(out_mp4.name, "01_Armando_Slow_V1_VO.mp4")
             self.assertFalse(mux_res["truncated_risk"])
+            self.assertFalse(mux_res["subtitles_burned"])
             self.assertGreater(generate_voiceover.probe_video_duration(out_mp4), 2.0)
+
+    def test_parse_cartesia_sse_stream_and_zero_spacer_cues(self) -> None:
+        import base64
+        import json
+
+        pcm_sample = b"\x00\x01\x02\x03" * 20
+        b64 = base64.b64encode(pcm_sample).decode("ascii")
+        sse_lines = [
+            f"data: {json.dumps({'type': 'chunk', 'data': b64})}",
+            f"data: {json.dumps({'type': 'timestamps', 'word_timestamps': {'words': ['Solid', 'pang', 'daily'], 'start': [0.05, 0.40, 0.90], 'end': [0.30, 0.65, 1.25]}})}",
+            "data: [DONE]",
+        ]
+        pcm_out, raw_cues = generate_voiceover.parse_cartesia_sse_stream("\n".join(sse_lines))
+        self.assertEqual(pcm_out, pcm_sample)
+        self.assertEqual([c["word"] for c in raw_cues], ["Solid", "pang", "daily"])
+
+        bridged = generate_voiceover.build_word_cues_no_spacers(raw_cues, offset_sec=0.25)
+        self.assertEqual(len(bridged), 3)
+        # Zero blank spacers between every consecutive word
+        for i in range(len(bridged) - 1):
+            self.assertEqual(bridged[i]["end_sec"], bridged[i + 1]["start_sec"])
+        self.assertAlmostEqual(bridged[0]["start_sec"], 0.30, places=3)
+
+    def test_word_srt_ass_and_ffmpeg_subtitle_burn_in(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            vid = root / "01_Armando_Slow_V1.mp4"
+            wav = root / "vo.wav"
+            srt = root / "words.srt"
+            ass = root / "words.ass"
+            out_sub = generate_voiceover.default_vo_output_path(vid, burned_subtitles=True)
+
+            _write_test_mp4(vid, duration_sec=2.0)
+            _write_sine_wav(wav, duration_sec=1.2)
+
+            cues = generate_voiceover.build_word_cues_no_spacers(
+                [
+                    {"word": "Clean", "start_sec": 0.1, "end_sec": 0.4},
+                    {"word": "pang", "start_sec": 0.6, "end_sec": 0.8},
+                    {"word": "daily", "start_sec": 1.0, "end_sec": 1.4},
+                ]
+            )
+            generate_voiceover.write_word_srt(cues, srt)
+            generate_voiceover.write_word_ass(cues, ass)
+
+            srt_text = srt.read_text(encoding="utf-8")
+            ass_text = ass.read_text(encoding="utf-8")
+            self.assertIn("00:00:00,100 --> 00:00:00,600", srt_text)
+            self.assertIn("TikTokWord", ass_text)
+            self.assertIn("Dialogue: 0,0:00:00.10,0:00:00.60,TikTokWord", ass_text)
+
+            mux_res = generate_voiceover.mux_voiceover_into_video(
+                vid, wav, out_sub, burn_ass_path=ass
+            )
+            self.assertTrue(out_sub.exists())
+            self.assertEqual(out_sub.name, "01_Armando_Slow_V1_VO_SUB.mp4")
+            self.assertTrue(mux_res["subtitles_burned"])
+            self.assertGreater(generate_voiceover.probe_video_duration(out_sub), 1.8)
 
 
 if __name__ == "__main__":

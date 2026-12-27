@@ -1,17 +1,22 @@
-"""Generate natural Taglish/Filipino/English voiceovers via Cartesia Sonic-3.6 and mux into product videos.
+"""Generate natural Taglish/Filipino/English voiceovers via Cartesia Sonic-3.6, build word-by-word
+zero-spacer subtitles from Cartesia word timestamps, and mux/burn cleanly into product videos.
 
 Supports:
 - Listing available Cartesia voices (`--list-voices --language tl`) to pick per-account voices.
 - Continuous single-script narration (`--text` / `--script-file`) or scene-timed segments (`--segments-json`)
   grounded in `final-video-analysis.json`.
+- Exact per-word timestamps via Cartesia SSE (`POST /tts/sse` with `add_timestamps=true`, zero extra credits)
+  converted into continuous word-by-word `.srt` / `.ass` cues with NO blank gaps/spacers between words.
 - `--dry-run` mode to validate word-count pacing and estimate Cartesia character credits before calling the API.
-- Lossless video muxing (`-c:v copy`) with TikTok-ready `-14 LUFS` loudness normalization, preserving the
-  original muted video by writing `<stem>_VO.mp4` by default.
+- Lossless video muxing (`-c:v copy`) when audio-only, or clean H.264 re-encode with `libass` subtitle burn-in
+  when `--burn-subtitles` is enabled — always normalizing to `-14 LUFS` TikTok loudness and preserving the
+  original muted video (`<stem>_VO.mp4` by default).
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -19,7 +24,6 @@ import shutil
 import subprocess
 import tempfile
 import urllib.error
-import urllib.parse
 import urllib.request
 import wave
 
@@ -103,8 +107,9 @@ def build_tts_payload(
     speed: float = DEFAULT_SPEED,
     volume: float = DEFAULT_VOLUME,
     emotion: str | None = None,
+    sse_with_timestamps: bool = False,
 ) -> dict:
-    """Build a valid Cartesia POST /tts/bytes JSON payload."""
+    """Build a valid Cartesia POST /tts/bytes or /tts/sse JSON payload."""
     cleaned = transcript.strip()
     if not cleaned:
         raise ValueError("Transcript cannot be empty.")
@@ -116,12 +121,13 @@ def build_tts_payload(
     if emotion and emotion.strip():
         gen_cfg["emotion"] = emotion.strip()
 
+    container = "raw" if sse_with_timestamps else "wav"
     payload: dict[str, object] = {
         "model_id": (model_id or DEFAULT_MODEL_ID).strip(),
         "transcript": cleaned,
         "voice": {"id": voice_id.strip()},
         "output_format": {
-            "container": "wav",
+            "container": container,
             "encoding": "pcm_s16le",
             "sample_rate": int(sample_rate),
         },
@@ -129,6 +135,9 @@ def build_tts_payload(
     }
     if language and language.strip():
         payload["language"] = language.strip()
+    if sse_with_timestamps:
+        payload["add_timestamps"] = True
+        payload["use_normalized_timestamps"] = False
     return payload
 
 
@@ -193,6 +202,199 @@ def list_cartesia_voices(
     return filtered
 
 
+def parse_cartesia_sse_stream(raw_sse_text: str) -> tuple[bytes, list[dict]]:
+    """Parse Cartesia /tts/sse response text into raw PCM bytes + per-word timestamp list."""
+    pcm_chunks: list[bytes] = []
+    word_cues: list[dict] = []
+
+    for raw_line in raw_sse_text.splitlines():
+        line = raw_line.strip()
+        if not line.startswith("data:"):
+            continue
+        data_str = line[5:].strip()
+        if not data_str or data_str == "[DONE]":
+            continue
+        try:
+            event = json.loads(data_str)
+        except json.JSONDecodeError:
+            continue
+        ev_type = str(event.get("type") or "")
+        if ev_type == "error":
+            raise RuntimeError(
+                f"Cartesia SSE error: {event.get('message') or event.get('error_code') or event}"
+            )
+        if ev_type == "chunk" and event.get("data"):
+            pcm_chunks.append(base64.b64decode(event["data"]))
+        elif ev_type == "timestamps" and isinstance(event.get("word_timestamps"), dict):
+            wt = event["word_timestamps"]
+            words = wt.get("words") or []
+            starts = wt.get("start") or []
+            ends = wt.get("end") or []
+            for w, s, e in zip(words, starts, ends):
+                cleaned = str(w).strip()
+                if not cleaned:
+                    continue
+                word_cues.append(
+                    {
+                        "word": cleaned,
+                        "start_sec": max(0.0, float(s)),
+                        "end_sec": max(float(s) + 0.04, float(e)),
+                    }
+                )
+    return b"".join(pcm_chunks), word_cues
+
+
+def _write_pcm_to_wav(pcm_bytes: bytes, output_wav: Path, sample_rate: int = DEFAULT_SAMPLE_RATE) -> None:
+    output_wav.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(output_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sample_rate))
+        wf.writeframes(pcm_bytes)
+
+
+def distribute_words_fallback(transcript: str, duration_sec: float) -> list[dict]:
+    """Fallback proportional word timing if an SSE response omits word timestamps."""
+    words = [w.strip() for w in transcript.split() if w.strip()]
+    if not words or duration_sec <= 0:
+        return []
+    weights = [max(1, len(w)) for w in words]
+    total_w = float(sum(weights))
+    cursor = 0.0
+    cues: list[dict] = []
+    for w, wt in zip(words, weights):
+        span = duration_sec * (wt / total_w)
+        cues.append(
+            {
+                "word": w,
+                "start_sec": round(cursor, 3),
+                "end_sec": round(cursor + span, 3),
+            }
+        )
+        cursor += span
+    return cues
+
+
+def build_word_cues_no_spacers(
+    raw_cues: list[dict],
+    *,
+    offset_sec: float = 0.0,
+    tempo: float = 1.0,
+    max_bridge_gap_sec: float | None = None,
+    max_end_sec: float | None = None,
+) -> list[dict]:
+    """Normalize per-word cues and eliminate blank spacer gaps between consecutive words.
+
+    When `max_bridge_gap_sec` is `None` (default for "word by word without spacers"), every word
+    transitions immediately into the next word with zero blank gap between words. Set
+    `max_bridge_gap_sec` (e.g. `0.65`) if you want long inter-scene pauses to clear the screen.
+    """
+    scale = tempo if tempo and tempo > 0 else 1.0
+    cues: list[dict] = []
+    for item in raw_cues:
+        w = str(item.get("word") or "").strip()
+        if not w:
+            continue
+        s = offset_sec + max(0.0, float(item.get("start_sec", 0.0))) / scale
+        e = offset_sec + max(float(item.get("start_sec", 0.0)) + 0.04, float(item.get("end_sec", s + 0.1))) / scale
+        cues.append({"word": w, "start_sec": s, "end_sec": e})
+
+    cues.sort(key=lambda c: c["start_sec"])
+
+    for i in range(len(cues) - 1):
+        cur = cues[i]
+        nxt = cues[i + 1]
+        if nxt["start_sec"] < cur["start_sec"] + 0.04:
+            nxt["start_sec"] = cur["start_sec"] + 0.04
+        gap = nxt["start_sec"] - cur["end_sec"]
+        if gap < 0 or max_bridge_gap_sec is None or gap <= max_bridge_gap_sec:
+            # Zero-spacer handoff: current word stays visible right until next word appears
+            cur["end_sec"] = nxt["start_sec"]
+
+    result: list[dict] = []
+    for c in cues:
+        s = round(max(0.0, c["start_sec"]), 3)
+        e = round(max(s + 0.04, c["end_sec"]), 3)
+        if max_end_sec is not None:
+            if s >= max_end_sec:
+                continue
+            e = round(min(e, max_end_sec), 3)
+            if e <= s + 0.02:
+                continue
+        result.append({"word": c["word"], "start_sec": s, "end_sec": e})
+    return result
+
+
+def _fmt_srt_time(sec: float) -> str:
+    ms_total = max(0, int(round(sec * 1000)))
+    h = ms_total // 3_600_000
+    m = (ms_total % 3_600_000) // 60_000
+    s = (ms_total % 60_000) // 1000
+    ms = ms_total % 1000
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def _fmt_ass_time(sec: float) -> str:
+    cs_total = max(0, int(round(sec * 100)))
+    h = cs_total // 360_000
+    m = (cs_total % 360_000) // 6_000
+    s = (cs_total % 6_000) // 100
+    cs = cs_total % 100
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def write_word_srt(cues: list[dict], srt_path: Path) -> Path:
+    """Write 1-word-per-cue .srt file."""
+    lines: list[str] = []
+    for idx, c in enumerate(cues, start=1):
+        lines.append(str(idx))
+        lines.append(f"{_fmt_srt_time(c['start_sec'])} --> {_fmt_srt_time(c['end_sec'])}")
+        lines.append(c["word"])
+        lines.append("")
+    srt_path.parent.mkdir(parents=True, exist_ok=True)
+    srt_path.write_text("\n".join(lines), encoding="utf-8")
+    return srt_path
+
+
+def write_word_ass(
+    cues: list[dict],
+    ass_path: Path,
+    *,
+    play_res_x: int = 1080,
+    play_res_y: int = 1920,
+    font_name: str = "DejaVu Sans",
+    font_size: int = 74,
+    margin_v: int = 470,
+) -> Path:
+    """Write clean TikTok-styled 1-word-at-a-time ASS subtitles in the lower-middle safe zone."""
+    header = "\n".join(
+        [
+            "[Script Info]",
+            "ScriptType: v4.00+",
+            f"PlayResX: {play_res_x}",
+            f"PlayResY: {play_res_y}",
+            "ScaledBorderAndShadow: yes",
+            "",
+            "[V4+ Styles]",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+            # Bold white text, crisp black outline, soft shadow, bottom-center (Alignment=2) lifted to safe zone
+            f"Style: TikTokWord,{font_name},{font_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,90,90,{margin_v},1",
+            "",
+            "[Events]",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+        ]
+    )
+    events: list[str] = []
+    for c in cues:
+        escaped = c["word"].replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+        events.append(
+            f"Dialogue: 0,{_fmt_ass_time(c['start_sec'])},{_fmt_ass_time(c['end_sec'])},TikTokWord,,0,0,0,,{escaped}"
+        )
+    ass_path.parent.mkdir(parents=True, exist_ok=True)
+    ass_path.write_text(header + "\n" + "\n".join(events) + "\n", encoding="utf-8")
+    return ass_path
+
+
 def synthesize_tts_wav(
     transcript: str,
     voice_id: str,
@@ -205,10 +407,11 @@ def synthesize_tts_wav(
     speed: float = DEFAULT_SPEED,
     volume: float = DEFAULT_VOLUME,
     emotion: str | None = None,
+    with_timestamps: bool = False,
     api_version: str = DEFAULT_API_VERSION,
     timeout: float = 60.0,
 ) -> dict:
-    """Synthesize speech via Cartesia POST /tts/bytes and write a WAV file."""
+    """Synthesize speech via Cartesia (/tts/bytes or /tts/sse for word timestamps) and save WAV."""
     payload = build_tts_payload(
         transcript,
         voice_id,
@@ -218,32 +421,45 @@ def synthesize_tts_wav(
         speed=speed,
         volume=volume,
         emotion=emotion,
+        sse_with_timestamps=with_timestamps,
     )
     data = json.dumps(payload).encode("utf-8")
+    endpoint = "/tts/sse" if with_timestamps else "/tts/bytes"
     req = urllib.request.Request(
-        f"{CARTESIA_API_BASE}/tts/bytes",
+        f"{CARTESIA_API_BASE}{endpoint}",
         data=data,
         headers=_cartesia_headers(api_key, api_version),
         method="POST",
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            audio_bytes = resp.read()
+            raw_body = resp.read()
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")[:400]
-        raise RuntimeError(f"Cartesia /tts/bytes failed (HTTP {exc.code}): {body}") from exc
+        raise RuntimeError(f"Cartesia {endpoint} failed (HTTP {exc.code}): {body}") from exc
 
-    if not audio_bytes:
-        raise RuntimeError("Cartesia returned empty audio bytes.")
+    word_cues: list[dict] = []
+    if with_timestamps:
+        pcm_bytes, word_cues = parse_cartesia_sse_stream(raw_body.decode("utf-8", errors="replace"))
+        if not pcm_bytes:
+            raise RuntimeError("Cartesia SSE returned empty audio stream.")
+        _write_pcm_to_wav(pcm_bytes, output_wav, sample_rate=sample_rate)
+    else:
+        if not raw_body:
+            raise RuntimeError("Cartesia returned empty audio bytes.")
+        output_wav.parent.mkdir(parents=True, exist_ok=True)
+        output_wav.write_bytes(raw_body)
 
-    output_wav.parent.mkdir(parents=True, exist_ok=True)
-    output_wav.write_bytes(audio_bytes)
     dur_sec = probe_wav_duration(output_wav)
+    if with_timestamps and not word_cues:
+        word_cues = distribute_words_fallback(transcript, dur_sec)
+
     return {
         "wav_path": str(output_wav),
         "characters": len(transcript.strip()),
         "estimated_credits": len(transcript.strip()),
         "duration_sec": round(dur_sec, 3),
+        "word_cues": word_cues,
     }
 
 
@@ -400,6 +616,15 @@ def build_timeline_audio_mix(
     return output_wav, placed
 
 
+def _escape_ffmpeg_filter_path(path: Path) -> str:
+    return (
+        str(path.resolve())
+        .replace("\\", "/")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+    )
+
+
 def mux_voiceover_into_video(
     video_path: Path,
     audio_wav: Path,
@@ -409,8 +634,9 @@ def mux_voiceover_into_video(
     normalize_lufs: bool = True,
     auto_fit: bool = True,
     prealigned: bool = False,
+    burn_ass_path: Path | None = None,
 ) -> dict:
-    """Mux voiceover WAV into an MP4 with lossless `-c:v copy` and `-14 LUFS` TikTok loudness."""
+    """Mux voiceover WAV into an MP4 (lossless `-c:v copy`, or H.264 encode when burning ASS subtitles)."""
     ffmpeg = _find_binary("ffmpeg")
     video_dur = probe_video_duration(video_path)
     audio_dur = probe_wav_duration(audio_wav)
@@ -436,6 +662,23 @@ def mux_voiceover_into_video(
         afilters.append(f"apad=whole_dur={video_dur:.3f}")
         afilters.append(f"atrim=0:{video_dur:.3f}")
 
+    if burn_ass_path is not None:
+        esc_ass = _escape_ffmpeg_filter_path(burn_ass_path)
+        video_args = [
+            "-vf",
+            f"ass='{esc_ass}'",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "medium",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+        ]
+    else:
+        video_args = ["-c:v", "copy"]
+
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         [
@@ -452,8 +695,7 @@ def mux_voiceover_into_video(
             "0:v:0",
             "-map",
             "1:a:0",
-            "-c:v",
-            "copy",
+            *video_args,
             "-af",
             ",".join(afilters),
             "-c:a",
@@ -476,19 +718,21 @@ def mux_voiceover_into_video(
         "video_duration_sec": round(video_dur, 3),
         "raw_voiceover_duration_sec": round(audio_dur, 3),
         "atempo_applied": atempo_applied,
+        "subtitles_burned": burn_ass_path is not None,
         "truncated_risk": (not prealigned) and (audio_dur / atempo_applied + lead_in_sec > video_dur),
     }
 
 
-def default_vo_output_path(video_path: Path) -> Path:
-    return video_path.with_name(f"{video_path.stem}_VO{video_path.suffix}")
+def default_vo_output_path(video_path: Path, burned_subtitles: bool = False) -> Path:
+    suffix = "_VO_SUB" if burned_subtitles else "_VO"
+    return video_path.with_name(f"{video_path.stem}{suffix}{video_path.suffix}")
 
 
 def main() -> int:
     load_env_file(Path(".env"))
 
     parser = argparse.ArgumentParser(
-        description="Generate Cartesia Sonic-3.6 Taglish voiceover and mux cleanly into a product video."
+        description="Generate Cartesia Sonic-3.6 Taglish voiceover (+ optional zero-spacer word-by-word subtitles) and mux into a product video."
     )
     parser.add_argument("--list-voices", action="store_true", help="List available Cartesia voices and exit.")
     parser.add_argument("--search", default=None, help="Optional filter string for --list-voices.")
@@ -503,8 +747,11 @@ def main() -> int:
     parser.add_argument("--script-file", type=Path, default=None, help="Path to a plain-text script file.")
     parser.add_argument("--segments-json", type=Path, default=None, help="Path to timed voiceover segments JSON.")
     parser.add_argument("--video", type=Path, default=None, help="Input rendered MP4 to mux voiceover into.")
-    parser.add_argument("--output", type=Path, default=None, help="Output MP4 path (default: <stem>_VO.mp4).")
+    parser.add_argument("--output", type=Path, default=None, help="Output MP4 path (default: <stem>_VO.mp4 or <stem>_VO_SUB.mp4).")
     parser.add_argument("--audio-out", type=Path, default=None, help="Optional path to keep the generated WAV.")
+    parser.add_argument("--srt-out", type=Path, default=None, help="Optional path to save word-by-word .srt cues.")
+    parser.add_argument("--word-subtitles", action="store_true", help="Request Cartesia SSE word timestamps and emit continuous word-by-word cues (no spacers).")
+    parser.add_argument("--burn-subtitles", action="store_true", help="Burn word-by-word zero-spacer subtitles directly onto the video (implies --word-subtitles).")
     parser.add_argument("--meta-out", type=Path, default=None, help="Optional JSON metadata report path.")
     parser.add_argument("--lead-in", type=float, default=DEFAULT_LEAD_IN_SEC, help="Lead-in silence in seconds.")
     parser.add_argument("--overwrite", action="store_true", help="Allow overwriting an existing output file.")
@@ -512,9 +759,14 @@ def main() -> int:
     args = parser.parse_args()
 
     api_key = resolve_api_key()
+    want_word_subs = bool(args.word_subtitles or args.burn_subtitles or args.srt_out)
 
     if args.list_voices:
-        voices = list_cartesia_voices(api_key, language=args.language if args.language != "all" else None, search=args.search)
+        voices = list_cartesia_voices(
+            api_key,
+            language=args.language if args.language != "all" else None,
+            search=args.search,
+        )
         print(json.dumps({"count": len(voices), "voices": voices}, indent=2, ensure_ascii=False))
         return 0
 
@@ -545,6 +797,8 @@ def main() -> int:
                     "model_id": args.model_id,
                     "language": args.language,
                     "segments_count": len(segments) if segments else 1,
+                    "word_subtitles": want_word_subs,
+                    "burn_subtitles": bool(args.burn_subtitles),
                     "budget": budget,
                 },
                 indent=2,
@@ -556,7 +810,7 @@ def main() -> int:
     if args.video:
         if not args.video.exists():
             raise FileNotFoundError(f"Input video not found: {args.video}")
-        out_mp4 = args.output or default_vo_output_path(args.video)
+        out_mp4 = args.output or default_vo_output_path(args.video, burned_subtitles=bool(args.burn_subtitles))
         if out_mp4.exists() and not args.overwrite:
             raise FileExistsError(f"Output file already exists: {out_mp4}. Pass --overwrite to replace it.")
     else:
@@ -566,9 +820,11 @@ def main() -> int:
         tmp_dir = Path(td)
         total_credits = 0
         placed_segments: list[dict] = []
+        combined_word_cues: list[dict] = []
 
         if segments:
             seg_wavs: list[tuple[float, Path, float]] = []
+            raw_seg_words: list[list[dict]] = []
             for seg in segments:
                 seg_wav = tmp_dir / f"seg_{seg['index']:02d}.wav"
                 res = synthesize_tts_wav(
@@ -581,9 +837,11 @@ def main() -> int:
                     speed=seg["speed"],
                     volume=args.volume,
                     emotion=seg["emotion"] or args.emotion,
+                    with_timestamps=want_word_subs,
                 )
                 total_credits += res["estimated_credits"]
                 seg_wavs.append((seg["start_sec"], seg_wav, res["duration_sec"]))
+                raw_seg_words.append(res.get("word_cues") or [])
 
             mixed_wav = args.audio_out or (tmp_dir / "voiceover_mixed.wav")
             _, placed_segments = build_timeline_audio_mix(
@@ -594,6 +852,27 @@ def main() -> int:
             )
             final_wav = mixed_wav
             prealigned = True
+
+            if want_word_subs:
+                shifted_all: list[dict] = []
+                for placed, wlist in zip(placed_segments, raw_seg_words):
+                    base_start = placed["actual_start_sec"]
+                    for wc in wlist:
+                        shifted_all.append(
+                            {
+                                "word": wc["word"],
+                                "start_sec": base_start + wc["start_sec"],
+                                "end_sec": base_start + wc["end_sec"],
+                            }
+                        )
+                max_end = (video_dur - 0.15) if video_dur else None
+                combined_word_cues = build_word_cues_no_spacers(
+                    shifted_all,
+                    offset_sec=0.0,
+                    tempo=1.0,
+                    max_bridge_gap_sec=None,  # zero spacers word-by-word!
+                    max_end_sec=max_end,
+                )
         else:
             final_wav = args.audio_out or (tmp_dir / "voiceover.wav")
             res = synthesize_tts_wav(
@@ -606,9 +885,34 @@ def main() -> int:
                 speed=args.speed,
                 volume=args.volume,
                 emotion=args.emotion,
+                with_timestamps=want_word_subs,
             )
             total_credits = res["estimated_credits"]
             prealigned = False
+            if want_word_subs:
+                audio_dur = res["duration_sec"]
+                atempo_est = 1.0
+                if video_dur and video_dur > 0:
+                    usable = max(0.5, video_dur - args.lead_in - DEFAULT_TAIL_MARGIN_SEC)
+                    if audio_dur > usable:
+                        atempo_est = min(MAX_ATEMPO_FIT, round(audio_dur / usable, 3))
+                max_end = (video_dur - 0.15) if video_dur else None
+                combined_word_cues = build_word_cues_no_spacers(
+                    res.get("word_cues") or [],
+                    offset_sec=args.lead_in,
+                    tempo=atempo_est,
+                    max_bridge_gap_sec=None,  # zero spacers word-by-word!
+                    max_end_sec=max_end,
+                )
+
+        srt_written: str | None = None
+        ass_to_burn: Path | None = None
+        if want_word_subs and combined_word_cues:
+            if args.srt_out:
+                write_word_srt(combined_word_cues, args.srt_out)
+                srt_written = str(args.srt_out)
+            if args.burn_subtitles:
+                ass_to_burn = write_word_ass(combined_word_cues, tmp_dir / "voiceover_words.ass")
 
         report: dict[str, object] = {
             "account": args.account,
@@ -616,6 +920,8 @@ def main() -> int:
             "language": args.language,
             "credits_used": total_credits,
             "audio_wav": str(final_wav) if args.audio_out else None,
+            "srt_path": srt_written,
+            "word_count": len(combined_word_cues) if want_word_subs else None,
             "segments": placed_segments or None,
             "budget": budget,
         }
@@ -629,10 +935,10 @@ def main() -> int:
                 normalize_lufs=True,
                 auto_fit=True,
                 prealigned=prealigned,
+                burn_ass_path=ass_to_burn,
             )
             report.update(mux_info)
         elif not args.audio_out:
-            # If no --video and no --audio-out were given, persist a sensible WAV next to cwd
             fallback_wav = Path("temp") / f"voiceover_account{args.account}.wav"
             fallback_wav.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(final_wav, fallback_wav)
@@ -640,6 +946,8 @@ def main() -> int:
 
         if args.meta_out:
             args.meta_out.parent.mkdir(parents=True, exist_ok=True)
+            if want_word_subs:
+                report["word_cues"] = combined_word_cues
             args.meta_out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
 
         print(json.dumps(report, indent=2, ensure_ascii=False))
