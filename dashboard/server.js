@@ -956,7 +956,7 @@ function describeGridLayout(sceneCount) {
   return 'EXACTLY 6 crisp numbered rectangular panels in a clean 2-column by 3-row grid (numbered 01 through 06 with timestamps in the top-left of each panel, and concise clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath each photo)';
 }
 
-function loadReferenceImages(rawRefs) {
+async function loadReferenceImages(rawRefs, ownerEmail) {
   if (!Array.isArray(rawRefs) || rawRefs.length === 0) {
     const err = new Error('Select at least 1 reference thumbnail or image.');
     err.status = 400;
@@ -988,6 +988,8 @@ function loadReferenceImages(rawRefs) {
       const ext = path.extname(filename).toLowerCase();
       const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
       loaded.push({
+        kind: 'thumbnail',
+        slug,
         label: String(item.label || filename),
         filename,
         mimeType,
@@ -1007,10 +1009,55 @@ function loadReferenceImages(rawRefs) {
         throw err;
       }
       loaded.push({
+        kind: 'upload',
+        slug: null,
         label: String(item.filename || `Upload ${i + 1}`),
         filename: String(item.filename || `upload_${i + 1}.jpg`),
         mimeType,
         base64: b64,
+      });
+    } else if (item.kind === 'saved_ref') {
+      const srcJobId = String(item.jobId || '').trim();
+      const refIdx = Number(item.refIndex);
+      if (!/^[A-Za-z0-9_-]{6,64}$/.test(srcJobId) || !Number.isInteger(refIdx) || refIdx < 0 || refIdx > 2) {
+        const err = new Error(`Invalid saved reference image at slot ${i + 1}.`);
+        err.status = 400;
+        throw err;
+      }
+      const srcJobRef = adminDb.collection('storyboard_jobs').doc(srcJobId);
+      const srcSnap = await srcJobRef.get();
+      if (!srcSnap.exists) {
+        const err = new Error(`Saved reference project not found for slot ${i + 1}.`);
+        err.status = 404;
+        throw err;
+      }
+      const srcData = srcSnap.data() || {};
+      if (srcData.ownerEmail !== ownerEmail) {
+        const err = new Error('Access denied to saved reference image.');
+        err.status = 403;
+        throw err;
+      }
+      const refMeta = (Array.isArray(srcData.references) ? srcData.references : []).find(
+        (r, idx) => (typeof r.index === 'number' ? r.index : idx) === refIdx
+      );
+      if (!refMeta) {
+        const err = new Error(`Saved reference image #${refIdx + 1} not found.`);
+        err.status = 404;
+        throw err;
+      }
+      const asset = await loadStoryboardAsset(srcJobRef, `ref_${refIdx}`, refMeta.chunks);
+      if (!asset) {
+        const err = new Error(`Saved reference image #${refIdx + 1} data is missing.`);
+        err.status = 404;
+        throw err;
+      }
+      loaded.push({
+        kind: refMeta.kind === 'thumbnail' ? 'thumbnail' : 'upload',
+        slug: refMeta.slug || null,
+        label: String(refMeta.filename || `reference_${i + 1}.jpg`),
+        filename: String(refMeta.filename || `reference_${i + 1}.jpg`),
+        mimeType: asset.mimeType || refMeta.mimeType || 'image/jpeg',
+        base64: asset.buffer.toString('base64'),
       });
     } else {
       const err = new Error(`Unknown reference image kind at slot ${i + 1}.`);
@@ -1100,6 +1147,17 @@ function serializeStoryboardJob(data) {
     status = 'failed';
     error = 'Generation timed out on the server. Please try again.';
   }
+  const references = (Array.isArray(data.references) ? data.references : []).map((r, i) => {
+    const idx = typeof r.index === 'number' ? r.index : i;
+    return {
+      index: idx,
+      kind: r.kind === 'thumbnail' ? 'thumbnail' : 'upload',
+      slug: r.slug || null,
+      filename: r.filename || `reference_${idx + 1}.jpg`,
+      mimeType: r.mimeType || 'image/jpeg',
+      imageUrl: `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/ref_${idx}`,
+    };
+  });
   return {
     ok: status === 'completed',
     jobId,
@@ -1110,6 +1168,8 @@ function serializeStoryboardJob(data) {
     durationSec: Number(data.durationSec || 8),
     setting: data.setting || 'cozy_desk',
     generateCleanHero: data.generateCleanHero !== false,
+    notes: data.notes || '',
+    references,
     status,
     step: data.step || status,
     stepMessage: data.stepMessage || '',
@@ -1154,12 +1214,12 @@ app.get('/api/storyboard/jobs', requireAllowedUser, async (req, res) => {
   }
 });
 
-// Serve saved clean hero or storyboard image with optional ?download=1 header
+// Serve saved clean hero, storyboard, or retained reference image (ref_0..ref_2) with optional ?download=1 header
 app.get('/api/storyboard/jobs/:jobId/image/:kind', requireAllowedUser, async (req, res) => {
   try {
     const jobId = String(req.params.jobId || '').trim();
     const kind = String(req.params.kind || '').trim();
-    if (!/^[A-Za-z0-9_-]{6,64}$/.test(jobId) || !['hero', 'storyboard'].includes(kind)) {
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(jobId) || !/^(hero|storyboard|ref_[0-2])$/.test(kind)) {
       return res.status(400).json({ error: 'Invalid storyboard image path.' });
     }
     const jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
@@ -1171,11 +1231,27 @@ app.get('/api/storyboard/jobs/:jobId/image/:kind', requireAllowedUser, async (re
     if (data.ownerEmail !== req.studioAuth.email) {
       return res.status(403).json({ error: 'Access denied.' });
     }
-    const hasAsset = kind === 'hero' ? data.hasCleanHero : data.hasStoryboard;
-    const chunkCount = kind === 'hero' ? data.cleanHeroChunks : data.storyboardChunks;
-    if (!hasAsset) {
-      return res.status(404).json({ error: 'Image not available for this storyboard.' });
+
+    let chunkCount = 1;
+    let refFilename = null;
+    if (kind.startsWith('ref_')) {
+      const refIdx = Number(kind.slice(4));
+      const refMeta = (Array.isArray(data.references) ? data.references : []).find(
+        (r, i) => (typeof r.index === 'number' ? r.index : i) === refIdx
+      );
+      if (!refMeta) {
+        return res.status(404).json({ error: 'Reference image not found for this project.' });
+      }
+      chunkCount = refMeta.chunks || 1;
+      refFilename = refMeta.filename || null;
+    } else {
+      const hasAsset = kind === 'hero' ? data.hasCleanHero : data.hasStoryboard;
+      chunkCount = kind === 'hero' ? data.cleanHeroChunks : data.storyboardChunks;
+      if (!hasAsset) {
+        return res.status(404).json({ error: 'Image not available for this storyboard.' });
+      }
     }
+
     const asset = await loadStoryboardAsset(jobRef, kind, chunkCount);
     if (!asset) {
       return res.status(404).json({ error: 'Image data not found.' });
@@ -1189,10 +1265,17 @@ app.get('/api/storyboard/jobs/:jobId/image/:kind', requireAllowedUser, async (re
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '') || 'product';
-    const downloadName =
-      kind === 'hero'
-        ? `${safeBase}_clean_hero_9x16.${ext}`
-        : `${safeBase}_storyboard_${data.sceneCount || 3}scenes_${data.durationSec || 8}s.${ext}`;
+    let downloadName;
+    if (kind.startsWith('ref_')) {
+      const cleanRefName = String(refFilename || `${safeBase}_${kind}.${ext}`)
+        .replace(/[^A-Za-z0-9._-]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      downloadName = cleanRefName || `${safeBase}_${kind}.${ext}`;
+    } else if (kind === 'hero') {
+      downloadName = `${safeBase}_clean_hero_9x16.${ext}`;
+    } else {
+      downloadName = `${safeBase}_storyboard_${data.sceneCount || 3}scenes_${data.durationSec || 8}s.${ext}`;
+    }
 
     res.setHeader('Content-Type', asset.mimeType);
     res.setHeader('Cache-Control', 'private, max-age=3600');
@@ -1206,7 +1289,7 @@ app.get('/api/storyboard/jobs/:jobId/image/:kind', requireAllowedUser, async (re
   }
 });
 
-// Delete a saved storyboard job & its chunked image assets
+// Delete a saved storyboard project AND all associated chunked image assets (uploaded refs, clean hero, storyboard)
 app.delete('/api/storyboard/jobs/:jobId', requireAllowedUser, async (req, res) => {
   try {
     const jobId = String(req.params.jobId || '').trim();
@@ -1216,23 +1299,32 @@ app.delete('/api/storyboard/jobs/:jobId', requireAllowedUser, async (req, res) =
     const jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
     const snap = await jobRef.get();
     if (!snap.exists) {
-      return res.status(404).json({ error: 'Storyboard not found.' });
+      return res.status(404).json({ error: 'Project not found.' });
     }
     const data = snap.data() || {};
     if (data.ownerEmail !== req.studioAuth.email) {
       return res.status(403).json({ error: 'Access denied.' });
     }
     const assetsSnap = await jobRef.collection('assets').get();
-    const batch = adminDb.batch();
-    for (const d of assetsSnap.docs) {
-      batch.delete(d.ref);
+    const assetDocs = assetsSnap.docs;
+    const BATCH_LIMIT = 400;
+    for (let i = 0; i < assetDocs.length; i += BATCH_LIMIT) {
+      const slice = assetDocs.slice(i, i + BATCH_LIMIT);
+      const batch = adminDb.batch();
+      for (const d of slice) {
+        batch.delete(d.ref);
+      }
+      await batch.commit();
     }
-    batch.delete(jobRef);
-    await batch.commit();
-    return res.json({ ok: true, deletedId: jobId });
+    await jobRef.delete();
+    return res.json({
+      ok: true,
+      deletedId: jobId,
+      deletedAssetDocs: assetDocs.length,
+    });
   } catch (err) {
     console.error('Delete storyboard job error:', err);
-    return res.status(500).json({ error: 'Failed to delete storyboard.' });
+    return res.status(500).json({ error: 'Failed to delete project.' });
   }
 });
 
@@ -1268,14 +1360,29 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
       return res.status(400).json({ error: 'Duration must be one of 4s, 6s, 8s, 10s, or 15s.' });
     }
 
-    const refs = loadReferenceImages(req.body?.references);
+    const refs = await loadReferenceImages(req.body?.references, ownerEmail);
     const windows = buildEvenSceneWindows(sceneCount, durationSec);
     const settingInstruction = SETTING_PRESETS[settingKey] || SETTING_PRESETS.match_thumbnail;
 
-    // Persist job immediately in Firestore so switching apps never loses progress/output
+    // Persist project + uploaded/attached reference images immediately in Firestore
     const jobId = `sb_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const createdAt = new Date().toISOString();
     jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
+
+    const savedReferencesMeta = [];
+    for (let i = 0; i < refs.length; i += 1) {
+      const r = refs[i];
+      const chunks = await saveStoryboardAsset(jobRef, `ref_${i}`, r.mimeType, r.base64);
+      savedReferencesMeta.push({
+        index: i,
+        kind: r.kind === 'thumbnail' ? 'thumbnail' : 'upload',
+        slug: r.slug || null,
+        filename: r.filename,
+        mimeType: r.mimeType,
+        chunks,
+      });
+    }
+
     await jobRef.set({
       jobId,
       ownerEmail,
@@ -1287,9 +1394,10 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
       setting: settingKey,
       generateCleanHero,
       notes: customNotes,
+      references: savedReferencesMeta,
       status: 'generating',
       step: 'planning',
-      stepMessage: `Step 1/${generateCleanHero ? 3 : 2}: Planning ${sceneCount} hands-free scenes & Flow prompt...`,
+      stepMessage: `Step 1/${generateCleanHero ? 3 : 2}: Planning ${sceneCount} scenes & Flow prompt...`,
       hasCleanHero: false,
       hasStoryboard: false,
       scenes: [],
@@ -1601,6 +1709,7 @@ Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${scene
       setting: settingKey,
       generateCleanHero,
       notes: customNotes,
+      references: savedReferencesMeta,
       status: 'completed',
       step: 'completed',
       stepMessage: 'Done',

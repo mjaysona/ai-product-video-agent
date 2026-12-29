@@ -126,6 +126,15 @@ export type StoryboardSettingKey =
   | 'sunlit_cafe'
   | 'minimalist_counter';
 
+export interface SavedStoryboardReference {
+  index: number;
+  kind: 'thumbnail' | 'upload';
+  slug: string | null;
+  filename: string;
+  mimeType: string;
+  imageUrl: string;
+}
+
 export type StoryboardReferencePayload =
   | {
       kind: 'thumbnail';
@@ -138,6 +147,13 @@ export type StoryboardReferencePayload =
       mimeType: string;
       base64: string;
       filename?: string;
+    }
+  | {
+      kind: 'saved_ref';
+      jobId: string;
+      refIndex: number;
+      filename?: string;
+      mimeType?: string;
     };
 
 export interface StoryboardSceneItem {
@@ -174,6 +190,8 @@ export interface StoryboardJob {
   durationSec: number;
   setting: StoryboardSettingKey;
   generateCleanHero: boolean;
+  notes?: string;
+  references?: SavedStoryboardReference[];
   status: 'generating' | 'completed' | 'failed';
   step: string;
   stepMessage: string;

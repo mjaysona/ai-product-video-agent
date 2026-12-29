@@ -12,6 +12,7 @@ import {
   History,
   ImagePlus,
   Loader2,
+  Plus,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -29,6 +30,7 @@ import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent } from '@/components/ui/Dialog';
 import { cn } from '@/lib/utils';
 import type {
+  SavedStoryboardReference,
   StoryboardJob,
   StoryboardReferencePayload,
   StoryboardSettingKey,
@@ -54,6 +56,12 @@ type SelectedRefItem =
       key: string;
       kind: 'upload';
       upload: UploadedRef;
+    }
+  | {
+      key: string;
+      kind: 'saved_ref';
+      jobId: string;
+      ref: SavedStoryboardReference;
     };
 
 const SCENE_OPTIONS = [
@@ -160,6 +168,8 @@ export function AnimatePage() {
   const [generateCleanHero, setGenerateCleanHero] = useState<boolean>(true);
   const [notes, setNotes] = useState<string>('');
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [isNewProjectMode, setIsNewProjectMode] = useState<boolean>(!search.product && !search.thumb);
+  const [deleteTargetJob, setDeleteTargetJob] = useState<StoryboardJob | null>(null);
   const [copiedFlow, setCopiedFlow] = useState<boolean>(false);
   const [copiedBoardPrompt, setCopiedBoardPrompt] = useState<boolean>(false);
   const [zoomTarget, setZoomTarget] = useState<'storyboard' | 'hero' | null>(null);
@@ -170,13 +180,13 @@ export function AnimatePage() {
     return products.find((p) => p.slug === selectedSlug) || null;
   }, [products, selectedSlug]);
 
-  // Show saved jobs for the active product, or all recent saved jobs when in blank/upload mode
+  // Show saved projects for the active product, or all recent saved projects when opened directly
   const jobsQuery = useStoryboardJobsQuery(activeProduct ? activeProduct.slug : undefined, true);
   const savedJobs = jobsQuery.data?.jobs || [];
   const generateMutation = useGenerateStoryboardMutation(getIdToken);
   const deleteMutation = useDeleteStoryboardJobMutation(getIdToken);
 
-  // Automatically refresh jobs when user switches back from another app on mobile
+  // Automatically refresh projects when user switches back from another app on mobile
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -191,12 +201,15 @@ export function AnimatePage() {
   useEffect(() => {
     const routeKey = `${search.product || ''}:${search.thumb || ''}`;
 
-    // Transitioned back to direct /animate (e.g., clicked "Animate" in TopNav) -> reset to blank upload mode
+    // Transitioned back to direct /animate (e.g., clicked "Animate" in TopNav) -> reset to blank New Project mode
     if (!search.product && !search.thumb) {
       if (lastRouteKeyRef.current && lastRouteKeyRef.current !== ':') {
         setSelectedSlug('');
         setSelectedRefs([]);
         setSelectedJobId(null);
+        setIsNewProjectMode(true);
+        setCustomProductName('');
+        setNotes('');
       }
       lastRouteKeyRef.current = ':';
       return;
@@ -212,6 +225,8 @@ export function AnimatePage() {
     }
 
     setSelectedSlug(prod.slug);
+    setSelectedJobId(null);
+    setIsNewProjectMode(false);
 
     // Only pre-fill a thumbnail when the user arrived by clicking a thumbnail -> "Animate"
     if (search.thumb) {
@@ -225,22 +240,55 @@ export function AnimatePage() {
     lastRouteKeyRef.current = routeKey;
   }, [products, search.product, search.thumb]);
 
-  // Keep selectedJobId aligned with savedJobs (defaults to latest job for this view)
+  const runningJob = useMemo(
+    () => savedJobs.find((j) => j.status === 'generating') || null,
+    [savedJobs]
+  );
+
+  // Active project: explicit selection, or running background job, or latest job (unless in blank New Project mode)
   const activeJob: StoryboardJob | null = useMemo(() => {
     if (!savedJobs.length) return null;
     if (selectedJobId) {
       const found = savedJobs.find((j) => j.jobId === selectedJobId);
       if (found) return found;
     }
+    if (runningJob) return runningJob;
+    if (isNewProjectMode) return null;
     return savedJobs[0];
-  }, [savedJobs, selectedJobId]);
-
-  const runningJob = useMemo(
-    () => savedJobs.find((j) => j.status === 'generating') || null,
-    [savedJobs]
-  );
+  }, [savedJobs, selectedJobId, runningJob, isNewProjectMode]);
 
   const isBusy = generateMutation.isPending || Boolean(runningJob);
+
+  const openSavedProject = (job: StoryboardJob) => {
+    setSelectedJobId(job.jobId);
+    setIsNewProjectMode(false);
+    setSceneCount(job.sceneCount || 3);
+    setDurationSec(job.durationSec || 8);
+    setSetting(job.setting || 'cozy_desk');
+    setGenerateCleanHero(job.generateCleanHero !== false);
+    setNotes(job.notes || '');
+    if (!activeProduct) {
+      setCustomProductName(job.productName && job.productName !== 'Custom Product' ? job.productName : '');
+    }
+    if (job.references && job.references.length > 0) {
+      setSelectedRefs(
+        job.references.slice(0, 3).map((ref) => ({
+          key: `saved:${job.jobId}:${ref.index}`,
+          kind: 'saved_ref' as const,
+          jobId: job.jobId,
+          ref,
+        }))
+      );
+    }
+  };
+
+  const startNewProject = () => {
+    setSelectedJobId(null);
+    setIsNewProjectMode(true);
+    setSelectedRefs([]);
+    setCustomProductName('');
+    setNotes('');
+  };
 
   const toggleThumbnailRef = (thumb: ThumbnailItem) => {
     if (!activeProduct) return;
@@ -329,6 +377,15 @@ export function AnimatePage() {
           label: item.thumb.filename,
         };
       }
+      if (item.kind === 'saved_ref') {
+        return {
+          kind: 'saved_ref',
+          jobId: item.jobId,
+          refIndex: item.ref.index,
+          filename: item.ref.filename,
+          mimeType: item.ref.mimeType,
+        };
+      }
       return {
         kind: 'upload',
         mimeType: item.upload.mimeType,
@@ -338,6 +395,7 @@ export function AnimatePage() {
     });
 
     setSelectedJobId(null);
+    setIsNewProjectMode(false);
     try {
       const data = await generateMutation.mutateAsync({
         productSlug: activeProduct?.slug || 'custom',
@@ -350,10 +408,20 @@ export function AnimatePage() {
         references: payloadRefs,
       });
       setSelectedJobId(data.jobId);
+      if (data.references && data.references.length > 0) {
+        setSelectedRefs(
+          data.references.slice(0, 3).map((ref) => ({
+            key: `saved:${data.jobId}:${ref.index}`,
+            kind: 'saved_ref' as const,
+            jobId: data.jobId,
+            ref,
+          }))
+        );
+      }
       if (data.warning) {
         toast.warning(data.warning);
       } else {
-        toast.success(`Saved ${data.sceneCount}-scene storyboard & Flow prompt!`);
+        toast.success(`Saved ${data.sceneCount}-scene project & reference images!`);
       }
     } catch (err) {
       // If user switched apps on mobile and the browser paused the fetch, check server job status instead of scaring them
@@ -361,10 +429,11 @@ export function AnimatePage() {
       const latest = refreshed.data?.jobs?.[0];
       if (latest && (latest.status === 'generating' || latest.status === 'completed')) {
         setSelectedJobId(latest.jobId);
+        setIsNewProjectMode(false);
         if (latest.status === 'generating') {
           toast.info('Still generating on the server — synced live progress.');
         } else {
-          toast.success('Your storyboard finished in the background!');
+          toast.success('Your project finished in the background!');
         }
         return;
       }
@@ -372,16 +441,25 @@ export function AnimatePage() {
     }
   };
 
-  const handleDeleteJob = async (jobId: string, e: React.MouseEvent) => {
+  const requestDeleteJob = (job: StoryboardJob, e: React.MouseEvent) => {
     e.stopPropagation();
+    setDeleteTargetJob(job);
+  };
+
+  const handleConfirmDeleteJob = async () => {
+    if (!deleteTargetJob) return;
+    const jobId = deleteTargetJob.jobId;
     try {
       await deleteMutation.mutateAsync(jobId);
-      if (selectedJobId === jobId) {
+      setSelectedRefs((prev) => prev.filter((r) => !(r.kind === 'saved_ref' && r.jobId === jobId)));
+      if (selectedJobId === jobId || activeJob?.jobId === jobId) {
         setSelectedJobId(null);
+        setIsNewProjectMode(true);
       }
-      toast.success('Deleted saved storyboard.');
+      setDeleteTargetJob(null);
+      toast.success('Project and all uploaded images deleted.');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not delete storyboard.');
+      toast.error(err instanceof Error ? err.message : 'Could not delete project.');
     }
   };
 
@@ -406,6 +484,13 @@ export function AnimatePage() {
       const a = document.createElement('a');
       a.href = `${item.thumb.downloadUrl}?download=1`;
       a.download = item.thumb.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } else if (item.kind === 'saved_ref') {
+      const a = document.createElement('a');
+      a.href = `${item.ref.imageUrl}?download=1`;
+      a.download = item.ref.filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -543,8 +628,18 @@ export function AnimatePage() {
             ) : (
               <div className="grid grid-cols-3 gap-2.5">
                 {selectedRefs.map((item, idx) => {
-                  const src = item.kind === 'thumbnail' ? item.thumb.imageUrl : item.upload.dataUrl;
-                  const name = item.kind === 'thumbnail' ? item.thumb.filename : item.upload.filename;
+                  const src =
+                    item.kind === 'thumbnail'
+                      ? item.thumb.imageUrl
+                      : item.kind === 'saved_ref'
+                        ? item.ref.imageUrl
+                        : item.upload.dataUrl;
+                  const name =
+                    item.kind === 'thumbnail'
+                      ? item.thumb.filename
+                      : item.kind === 'saved_ref'
+                        ? item.ref.filename
+                        : item.upload.filename;
                   return (
                     <div
                       key={item.key}
@@ -791,39 +886,55 @@ export function AnimatePage() {
 
         {/* Right Column: Saved History + Active Output */}
         <div className="lg:col-span-7 space-y-4">
-          {/* Saved Storyboards History Strip */}
+          {/* Saved Projects History Strip */}
           {savedJobs.length > 0 && (
             <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
                   <History className="w-3.5 h-3.5 text-amber-400" />
                   <span>
-                    {activeProduct ? `Saved for ${activeProduct.name}` : 'Recent Saved Storyboards'} ({savedJobs.length})
+                    {activeProduct ? `Saved Projects · ${activeProduct.name}` : 'Saved Projects'} ({savedJobs.length})
                   </span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void jobsQuery.refetch()}
-                  className="text-[11px] text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1"
-                >
-                  <RefreshCw className={cn('w-3 h-3', jobsQuery.isFetching && 'animate-spin')} />
-                  <span>Sync</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={startNewProject}
+                    className={cn(
+                      'text-[11px] font-semibold inline-flex items-center gap-1 px-2 py-1 rounded-md border transition-colors',
+                      isNewProjectMode && !activeJob
+                        ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                        : 'border-zinc-700 bg-zinc-950/80 text-zinc-200 hover:border-amber-400/50 hover:text-amber-300'
+                    )}
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>New Project</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void jobsQuery.refetch()}
+                    className="text-[11px] text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className={cn('w-3 h-3', jobsQuery.isFetching && 'animate-spin')} />
+                    <span>Sync</span>
+                  </button>
+                </div>
               </div>
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {savedJobs.map((job) => {
                   const isActive = activeJob?.jobId === job.jobId;
+                  const refCount = job.references?.length || 0;
                   return (
                     <div
                       key={job.jobId}
-                      onClick={() => setSelectedJobId(job.jobId)}
+                      onClick={() => openSavedProject(job)}
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') setSelectedJobId(job.jobId);
+                        if (e.key === 'Enter' || e.key === ' ') openSavedProject(job);
                       }}
                       className={cn(
-                        'shrink-0 rounded-xl border px-2.5 py-2 flex items-center gap-2.5 cursor-pointer transition-colors max-w-[260px]',
+                        'shrink-0 rounded-xl border px-2.5 py-2 flex items-center gap-2.5 cursor-pointer transition-colors max-w-[270px]',
                         isActive
                           ? 'border-amber-400/70 bg-amber-400/10 text-zinc-100'
                           : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700'
@@ -844,6 +955,7 @@ export function AnimatePage() {
                         )}
                         <p className={cn('truncate', !activeProduct ? 'text-[10px] text-zinc-400' : 'text-[11px] font-semibold')}>
                           {job.sceneCount} scenes · {job.durationSec}s
+                          {refCount > 0 ? ` · ${refCount} img${refCount > 1 ? 's' : ''}` : ''}
                         </p>
                         <p className="text-[10px] text-zinc-400 truncate flex items-center gap-1">
                           <Clock className="w-2.5 h-2.5 shrink-0" />
@@ -853,8 +965,8 @@ export function AnimatePage() {
                       {job.status !== 'generating' && (
                         <button
                           type="button"
-                          onClick={(e) => void handleDeleteJob(job.jobId, e)}
-                          title="Delete saved storyboard"
+                          onClick={(e) => requestDeleteJob(job, e)}
+                          title="Delete project and uploaded images"
                           className="p-1 rounded-md text-zinc-500 hover:text-red-400 hover:bg-zinc-900 transition-colors"
                         >
                           <Trash2 className="w-3 h-3" />
@@ -878,9 +990,9 @@ export function AnimatePage() {
                   Ready to Build Your Flow-Safe Storyboard Pack
                 </h3>
                 <p className="text-xs text-zinc-400 leading-relaxed">
-                  Upload 1–3 product photos or thumbnails on the left (hands/people are automatically
-                  removed), pick scenes (default 3) and duration (default 8s), and click{' '}
-                  <strong>Generate</strong>. Results save automatically so you can switch apps anytime.
+                  Upload 1–3 product photos or thumbnails on the left, pick scenes (default 3) and
+                  duration (default 8s), and click <strong>Generate</strong>. Your uploaded images
+                  and outputs stay saved inside the project until you delete it.
                 </p>
               </div>
             </div>
@@ -919,10 +1031,22 @@ export function AnimatePage() {
 
           {/* Failed State */}
           {activeJob?.status === 'failed' && (
-            <div className="rounded-2xl border border-red-500/35 bg-red-500/10 p-5 space-y-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-red-200">
-                <AlertTriangle className="w-4 h-4 text-red-400" />
-                <span>Generation Failed</span>
+            <div className="rounded-2xl border border-red-500/35 bg-red-500/10 p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-red-200">
+                  <AlertTriangle className="w-4 h-4 text-red-400" />
+                  <span>Generation Failed</span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={(e) => requestDeleteJob(activeJob, e)}
+                  className="border-red-500/40 text-red-200 hover:bg-red-500/20"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Project</span>
+                </Button>
               </div>
               <p className="text-xs text-red-200/80">
                 {activeJob.error || 'Something went wrong while generating this storyboard.'}
@@ -940,11 +1064,12 @@ export function AnimatePage() {
                 </div>
               )}
 
-              {/* One-Click Downloads Bar */}
+              {/* One-Click Downloads & Delete Project Bar */}
               <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2 text-xs text-zinc-300">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>
+                    <strong className="text-zinc-100">{activeJob.productName}</strong> ·{' '}
                     <strong>{activeJob.sceneCount} scenes</strong> ·{' '}
                     <strong>{activeJob.durationSec}s</strong>
                     {activeJob.storyboardModel ? ` · ${activeJob.storyboardModel}` : ''}
@@ -997,8 +1122,61 @@ export function AnimatePage() {
                     <FileText className="w-3.5 h-3.5" />
                     <span>Download Prompt</span>
                   </Button>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={(e) => requestDeleteJob(activeJob, e)}
+                    className="border-red-500/30 text-red-300 hover:bg-red-500/15 hover:border-red-500/50"
+                    title="Delete project and all uploaded images"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </Button>
                 </div>
               </div>
+
+              {/* Retained Reference Images Saved With This Project */}
+              {activeJob.references && activeJob.references.length > 0 && (
+                <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Attached Reference Images ({activeJob.references.length})
+                    </span>
+                    <span className="text-[11px] text-zinc-500">
+                      Retained with project · Deleted when project is removed
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2.5">
+                    {activeJob.references.map((ref) => (
+                      <div
+                        key={ref.index}
+                        className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/80 p-1.5 pr-2.5 max-w-[240px]"
+                      >
+                        <img
+                          src={ref.imageUrl}
+                          alt={ref.filename}
+                          className="w-10 h-14 rounded-lg object-cover border border-zinc-800 shrink-0"
+                        />
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-[11px] font-medium text-zinc-200 truncate">
+                            {ref.filename}
+                          </p>
+                          <a
+                            href={`${ref.imageUrl}?download=1`}
+                            download={ref.filename}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-300 hover:text-amber-200"
+                          >
+                            <Download className="w-3 h-3" />
+                            <span>Download</span>
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Generated Visuals: Clean Hands-Free Hero + Storyboard Side by Side */}
               {(activeJob.cleanHeroImageUrl || activeJob.storyboardImageUrl) && (
@@ -1238,6 +1416,68 @@ export function AnimatePage() {
                 <span>Download Storyboard JPG</span>
               </a>
             )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Project Confirmation Dialog */}
+      <Dialog
+        open={deleteTargetJob !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) setDeleteTargetJob(null);
+        }}
+      >
+        <DialogContent
+          title="Delete Animated Project?"
+          subtitle={
+            deleteTargetJob
+              ? `${deleteTargetJob.productName} · ${deleteTargetJob.sceneCount} scenes · ${deleteTargetJob.durationSec}s`
+              : undefined
+          }
+          className="max-w-md"
+        >
+          <div className="p-4 sm:p-5 space-y-3 text-xs text-zinc-300 leading-relaxed">
+            <p>
+              This will permanently delete this project, its generated clean thumbnail, storyboard,
+              Flow prompt, and{' '}
+              <strong className="text-zinc-100">
+                all {deleteTargetJob?.references?.length || 0} uploaded/attached reference image
+                {(deleteTargetJob?.references?.length || 0) === 1 ? '' : 's'}
+              </strong>
+              .
+            </p>
+            <p className="text-zinc-400">This action cannot be undone.</p>
+          </div>
+          <div className="px-4 py-3 border-t border-zinc-800 flex items-center justify-end gap-2 bg-zinc-950">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={deleteMutation.isPending}
+              onClick={() => setDeleteTargetJob(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={deleteMutation.isPending}
+              onClick={() => void handleConfirmDeleteJob()}
+              className="border-red-500/50 bg-red-500/20 text-red-100 hover:bg-red-500/30"
+            >
+              {deleteMutation.isPending ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Deleting...</span>
+                </>
+              ) : (
+                <>
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Project &amp; Images</span>
+                </>
+              )}
+            </Button>
           </div>
         </DialogContent>
       </Dialog>
