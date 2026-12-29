@@ -220,11 +220,18 @@ export interface StoryboardJob {
   storyboardImageUrl: string | null;
   storyboardMimeType: string;
   storyboardModel: string | null;
+  lastAdjustment?: string | null;
+  adjustmentSummary?: string | null;
   warning: string | null;
   error: string | null;
   createdAt: string | null;
   updatedAt: string | null;
   generatedAt: string | null;
+}
+
+export interface StoryboardAdjustRequest {
+  jobId: string;
+  adjustment: string;
 }
 
 export type StoryboardGenerateResponse = StoryboardJob;

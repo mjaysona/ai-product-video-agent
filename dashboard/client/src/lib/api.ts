@@ -4,6 +4,7 @@ import type {
   EditorPlanConfig,
   FirebaseAppletConfig,
   SavedSceneItem,
+  StoryboardAdjustRequest,
   StoryboardGenerateRequest,
   StoryboardGenerateResponse,
   TikTokStatusPayload,
@@ -11,6 +12,7 @@ import type {
 
 export interface SessionCheckResponse {
   allowed: boolean;
+  quotaExceeded?: boolean;
   email?: string | null;
   role?: string | null;
   error?: string;
@@ -27,6 +29,16 @@ export async function establishSession(idToken: string): Promise<SessionCheckRes
   const data = (await resp.json().catch(() => ({}))) as SessionCheckResponse;
   if (resp.ok && data.allowed) {
     return { allowed: true, email: data.email || null, role: data.role || null };
+  }
+  if (resp.status === 503 || data.quotaExceeded) {
+    return {
+      allowed: false,
+      quotaExceeded: true,
+      email: data.email || null,
+      error:
+        data.error ||
+        'Daily free-tier database read quota reached. Your email still has access — wait for the daily reset or upgrade the project.',
+    };
   }
   return {
     allowed: false,
@@ -233,6 +245,45 @@ export function useGenerateStoryboardMutation(getIdToken: () => Promise<string |
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
           throw new Error(data.error || `Storyboard generation failed (HTTP ${resp.status}).`);
+        }
+        return data as StoryboardGenerateResponse;
+      } finally {
+        clearTimeout(kick);
+      }
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['storyboard-jobs'] });
+    },
+  });
+}
+
+export function useAdjustStoryboardMutation(getIdToken: () => Promise<string | null>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      jobId,
+      adjustment,
+    }: StoryboardAdjustRequest): Promise<StoryboardGenerateResponse> => {
+      const token = await getIdToken();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+      const kick = setTimeout(() => {
+        void qc.invalidateQueries({ queryKey: ['storyboard-jobs'] });
+      }, 900);
+      try {
+        const resp = await fetch(`/api/storyboard/jobs/${encodeURIComponent(jobId)}/adjust`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify({ adjustment }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(data.error || `Project adjustment failed (HTTP ${resp.status}).`);
         }
         return data as StoryboardGenerateResponse;
       } finally {

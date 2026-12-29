@@ -33,7 +33,7 @@ import {
 import { getPostDurations } from '@/lib/utils';
 import type { DurationCut, PostItem, Product, TikTokStatusPayload } from '@/types/studio';
 
-export type AccessStatus = 'loading' | 'unauthenticated' | 'denied' | 'allowed';
+export type AccessStatus = 'loading' | 'unauthenticated' | 'denied' | 'quota_exceeded' | 'allowed';
 
 interface BannerState {
   message: string;
@@ -229,6 +229,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
               setUserRole(check.role || 'viewer');
               setAccessStatus('allowed');
               clearBanner();
+            } else if (check.quotaExceeded) {
+              setFirestoreProducts(null);
+              setUserRole(null);
+              setDeniedEmail(check.email || nextUser.email || null);
+              setAccessStatus('quota_exceeded');
             } else {
               setFirestoreProducts(null);
               setUserRole(null);

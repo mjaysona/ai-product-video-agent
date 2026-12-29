@@ -6,7 +6,7 @@ import {
   createRouter,
   useRouterState,
 } from '@tanstack/react-router';
-import { Lock, LogIn, LogOut, ShieldAlert, Loader2 } from 'lucide-react';
+import { AlertTriangle, Lock, LogIn, LogOut, RefreshCw, ShieldAlert, Loader2 } from 'lucide-react';
 import { TopNav } from '@/components/TopNav';
 import { TikTokConnectDialog } from '@/components/TikTokConnectDialog';
 import { Button } from '@/components/ui/Button';
@@ -99,6 +99,47 @@ function RootLayout() {
             <LogIn className="w-4 h-4" />
             Sign in with Google
           </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (accessStatus === 'quota_exceeded') {
+    return (
+      <div className="fixed inset-0 h-[100dvh] w-full overflow-hidden overscroll-none bg-zinc-950 text-zinc-100 flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-2xl border border-amber-500/35 bg-zinc-900/90 p-7 shadow-2xl space-y-5 text-center">
+          <div className="mx-auto w-12 h-12 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
+            <AlertTriangle className="w-6 h-6 text-amber-400" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl font-semibold tracking-tight text-zinc-50">
+              Daily Free Database Quota Reached
+            </h1>
+            <p className="text-sm text-zinc-300 leading-relaxed">
+              Your account{' '}
+              {deniedEmail ? <span className="text-zinc-100 font-medium">{deniedEmail}</span> : 'is'}{' '}
+              still has access — nothing was revoked. The free-tier Firestore database hit its daily
+              read limit, which resets daily at midnight Pacific Time.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+            <Button
+              variant="primary"
+              className="flex-1 justify-center gap-2"
+              onClick={() => window.location.reload()}
+            >
+              <RefreshCw className="w-4 h-4" />
+              Retry
+            </Button>
+            <Button
+              variant="secondary"
+              className="flex-1 justify-center gap-2"
+              onClick={() => void signOutUser()}
+            >
+              <LogOut className="w-4 h-4" />
+              Sign out
+            </Button>
+          </div>
         </div>
       </div>
     );
