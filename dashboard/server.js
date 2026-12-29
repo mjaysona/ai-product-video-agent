@@ -1417,7 +1417,7 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
     const plannerProductContext = rawProductName
       ? `for "${rawProductName}"`
       : 'and identify the exact product shown';
-    const plannerInstruction = `You are an elite commercial product video director creating a Product Storyboard and Google Flow (Veo 3.1 Lite / Ingredients to Video) animation prompt.
+    const plannerInstruction = `You are an elite commercial product video director creating a Product Storyboard and Google Flow (Ingredients to Video) animation prompt.
 Inspect the attached ${refs.length} product reference image(s) ${plannerProductContext} carefully.
 
 STRICT RULES (NEVER VIOLATE):
@@ -1428,7 +1428,7 @@ ${windows.map((w) => `   - Scene ${w.number}: ${w.labelRange} (Flow timestamp [$
    - For the storyboard "scenes" and Flow prompt: inspect whether the attached reference image(s) show the product being WORN or ACTIVELY USED (e.g., worn crossbody/shoulder, worn on a person, held/opened/poured/demonstrated by hands).
      * IF the reference image(s) show the product being worn or used: DO consider including 1–2 natural worn or in-use lifestyle scene(s) in the storyboard (for example: combining clean product-on-surface hero/detail shots with a worn or in-use shot that showcases real-world scale, fit, or function). Keep any worn/in-use scene tasteful and Flow-safe with faceless / neck-down framing (no identifiable human faces) and clean neutral styling.
      * IF the reference image(s) are strictly product-only (no wearing/using shown): keep ALL storyboard scenes clean, hands-free product-only shots on the surface — do not invent people or hands.
-3. ZERO INVENTION — STRICT VISIBLE-STATE FIDELITY (CRITICAL FOR VEO / FLOW):
+3. ZERO INVENTION — STRICT VISIBLE-STATE FIDELITY (CRITICAL FOR GOOGLE FLOW):
    - NEVER invent unseen product states, disassembled views, hidden interiors, pouring/spraying actions, liquids, ice, food, accessories, or secondary props that are NOT visibly present in the attached reference image(s) AND NOT explicitly requested in USER DIRECTION below.
    - For example: if the reference image(s) only show a closed container/lid/zipper/case, keep it CLOSED in every scene — do NOT invent an open-lid water pour, unzipped interior, unscrewed cap, or detached parts. Build all scene variety purely through camera framing, angles, macro texture/hardware close-ups, lighting depth, and (only if shown in the reference images) worn/held lifestyle views!
    - ONLY include an opened, disassembled, pouring, or prop-interaction scene if an attached reference image actually shows that exact state OR if USER DIRECTION explicitly asks for it. When an open/detached state IS explicitly shown or requested, lock the exact exposed edge/material verbatim (with ZERO invented clear plastic rims, extra rings, or fake caps) and keep any required secondary prop plain and completely unbranded.

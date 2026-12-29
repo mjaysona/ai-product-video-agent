@@ -75,9 +75,9 @@ const SCENE_OPTIONS = [
 const DURATION_OPTIONS = [
   { value: 4, label: '4 seconds' },
   { value: 6, label: '6 seconds' },
-  { value: 8, label: '8 seconds (Recommended · Veo 3.1 Lite)' },
-  { value: 10, label: '10 seconds (Omni Flash 1.2)' },
-  { value: 15, label: '15 seconds (Extended Omni Flash)' },
+  { value: 8, label: '8 seconds (Recommended)' },
+  { value: 10, label: '10 seconds' },
+  { value: 15, label: '15 seconds' },
 ];
 
 const SETTING_OPTIONS: { value: StoryboardSettingKey; label: string }[] = [
@@ -1072,7 +1072,6 @@ export function AnimatePage() {
                     <strong className="text-zinc-100">{activeJob.productName}</strong> ·{' '}
                     <strong>{activeJob.sceneCount} scenes</strong> ·{' '}
                     <strong>{activeJob.durationSec}s</strong>
-                    {activeJob.storyboardModel ? ` · ${activeJob.storyboardModel}` : ''}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
