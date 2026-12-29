@@ -5,11 +5,14 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   FileText,
+  History,
   ImagePlus,
   Loader2,
+  RefreshCw,
   Sparkles,
   Trash2,
   Wand2,
@@ -17,12 +20,16 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useStudio } from '@/context/StudioContext';
-import { useGenerateStoryboardMutation } from '@/lib/api';
+import {
+  useDeleteStoryboardJobMutation,
+  useGenerateStoryboardMutation,
+  useStoryboardJobsQuery,
+} from '@/lib/api';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent } from '@/components/ui/Dialog';
 import { cn } from '@/lib/utils';
 import type {
-  StoryboardGenerateResponse,
+  StoryboardJob,
   StoryboardReferencePayload,
   StoryboardSettingKey,
   ThumbnailItem,
@@ -66,10 +73,10 @@ const DURATION_OPTIONS = [
 ];
 
 const SETTING_OPTIONS: { value: StoryboardSettingKey; label: string }[] = [
-  { value: 'match_thumbnail', label: 'Match Thumbnail Setting (Default)' },
-  { value: 'cozy_desk', label: 'Cozy Warm Tech Desk' },
+  { value: 'cozy_desk', label: 'Cozy Warm Tech Desk (Default)' },
   { value: 'sunlit_cafe', label: 'Sunlit Morning Café Table' },
   { value: 'minimalist_counter', label: 'Bright Minimalist Daylight Counter' },
+  { value: 'match_thumbnail', label: 'Match Thumbnail Setting' },
 ];
 
 function triggerDataUrlDownload(dataUrl: string, filename: string) {
@@ -100,6 +107,18 @@ function safeSlugName(raw: string): string {
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '') || 'product'
   );
+}
+
+function formatShortTime(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 function readFileAsImage(file: File): Promise<UploadedRef> {
@@ -137,12 +156,10 @@ export function AnimatePage() {
   const [setting, setSetting] = useState<StoryboardSettingKey>('cozy_desk');
   const [generateCleanHero, setGenerateCleanHero] = useState<boolean>(true);
   const [notes, setNotes] = useState<string>('');
-  const [result, setResult] = useState<StoryboardGenerateResponse | null>(null);
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [copiedFlow, setCopiedFlow] = useState<boolean>(false);
   const [copiedBoardPrompt, setCopiedBoardPrompt] = useState<boolean>(false);
   const [zoomTarget, setZoomTarget] = useState<'storyboard' | 'hero' | null>(null);
-
-  const generateMutation = useGenerateStoryboardMutation(getIdToken);
 
   const activeProduct = useMemo(() => {
     if (!products.length) return null;
@@ -152,6 +169,22 @@ export function AnimatePage() {
     }
     return products[0];
   }, [products, selectedSlug]);
+
+  const jobsQuery = useStoryboardJobsQuery(activeProduct?.slug, Boolean(activeProduct?.slug));
+  const savedJobs = jobsQuery.data?.jobs || [];
+  const generateMutation = useGenerateStoryboardMutation(getIdToken);
+  const deleteMutation = useDeleteStoryboardJobMutation(getIdToken);
+
+  // Automatically refresh jobs when user switches back from another app on mobile
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void jobsQuery.refetch();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [jobsQuery]);
 
   // Sync product & pre-selected thumbnail from URL search params or initial catalog load
   useEffect(() => {
@@ -185,8 +218,26 @@ export function AnimatePage() {
     });
   }, [products, search.product, search.thumb, selectedSlug]);
 
+  // Keep selectedJobId aligned with savedJobs (defaults to latest job for this product)
+  const activeJob: StoryboardJob | null = useMemo(() => {
+    if (!savedJobs.length) return null;
+    if (selectedJobId) {
+      const found = savedJobs.find((j) => j.jobId === selectedJobId);
+      if (found) return found;
+    }
+    return savedJobs[0];
+  }, [savedJobs, selectedJobId]);
+
+  const runningJob = useMemo(
+    () => savedJobs.find((j) => j.status === 'generating') || null,
+    [savedJobs]
+  );
+
+  const isBusy = generateMutation.isPending || Boolean(runningJob);
+
   const handleProductChange = (nextSlug: string) => {
     setSelectedSlug(nextSlug);
+    setSelectedJobId(null);
     const prod = products.find((p) => p.slug === nextSlug);
     const firstThumb = prod?.thumbnails?.[0];
     setSelectedRefs(
@@ -194,7 +245,6 @@ export function AnimatePage() {
         ? [{ key: `thumb:${prod.slug}:${firstThumb.id}`, kind: 'thumbnail', slug: prod.slug, thumb: firstThumb }]
         : []
     );
-    setResult(null);
     void navigate({
       to: '/animate',
       search: { product: nextSlug, thumb: firstThumb?.id },
@@ -280,8 +330,10 @@ export function AnimatePage() {
       };
     });
 
+    setSelectedJobId(null);
     try {
       const data = await generateMutation.mutateAsync({
+        productSlug: activeProduct?.slug || 'custom',
         productName: activeProduct?.name || 'Product',
         sceneCount,
         durationSec,
@@ -290,14 +342,39 @@ export function AnimatePage() {
         notes: notes.trim() || undefined,
         references: payloadRefs,
       });
-      setResult(data);
+      setSelectedJobId(data.jobId);
       if (data.warning) {
         toast.warning(data.warning);
       } else {
-        toast.success(`Generated ${data.sceneCount}-scene storyboard & Flow prompt!`);
+        toast.success(`Saved ${data.sceneCount}-scene storyboard & Flow prompt!`);
       }
     } catch (err) {
+      // If user switched apps on mobile and the browser paused the fetch, check server job status instead of scaring them
+      const refreshed = await jobsQuery.refetch();
+      const latest = refreshed.data?.jobs?.[0];
+      if (latest && (latest.status === 'generating' || latest.status === 'completed')) {
+        setSelectedJobId(latest.jobId);
+        if (latest.status === 'generating') {
+          toast.info('Still generating on the server — synced live progress.');
+        } else {
+          toast.success('Your storyboard finished in the background!');
+        }
+        return;
+      }
       toast.error(err instanceof Error ? err.message : 'Storyboard generation failed.');
+    }
+  };
+
+  const handleDeleteJob = async (jobId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await deleteMutation.mutateAsync(jobId);
+      if (selectedJobId === jobId) {
+        setSelectedJobId(null);
+      }
+      toast.success('Deleted saved storyboard.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not delete storyboard.');
     }
   };
 
@@ -332,7 +409,7 @@ export function AnimatePage() {
 
   const primaryRef = selectedRefs[0] || null;
   const perSceneSec = (durationSec / sceneCount).toFixed(1);
-  const slugBase = safeSlugName(result?.productName || activeProduct?.name || 'product');
+  const slugBase = safeSlugName(activeJob?.productName || activeProduct?.name || 'product');
 
   if (loadingCatalog && !products.length) {
     return (
@@ -369,7 +446,7 @@ export function AnimatePage() {
               <span>Storyboard &amp; Google Flow Studio</span>
             </h2>
             <p className="text-xs text-zinc-400 truncate">
-              Generate a stabilized 3-axis gimbal Brand Shoot Storyboard + copy-paste Flow prompt
+              Background-safe generation · Auto-saved to your workspace
             </p>
           </div>
         </div>
@@ -408,10 +485,10 @@ export function AnimatePage() {
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
-                  Reference Images ({selectedRefs.length}/3)
+                  Reference Angles ({selectedRefs.length}/3)
                 </h3>
                 <p className="text-[11px] text-zinc-400">
-                  Ref #1 is your primary product lock; add up to 2 more angles or photos.
+                  Pick angles of the product (hands/people are automatically removed).
                 </p>
               </div>
               <input
@@ -450,7 +527,7 @@ export function AnimatePage() {
                     >
                       <img src={src} alt={name} className="w-full h-full object-cover" />
                       <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-zinc-950/85 border border-zinc-700/80 text-[10px] font-semibold text-amber-300">
-                        {idx === 0 ? 'Ref #1 · Main' : `Ref #${idx + 1}`}
+                        {idx === 0 ? 'Ref #1' : `Ref #${idx + 1}`}
                       </div>
                       <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
                         <button
@@ -480,7 +557,7 @@ export function AnimatePage() {
             )}
           </div>
 
-          {/* Product Thumbnails Strip (Add/Toggle Extra References) */}
+          {/* Product Thumbnails Strip */}
           {activeProduct && activeProduct.thumbnails?.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -563,7 +640,7 @@ export function AnimatePage() {
             </div>
           </div>
 
-          {/* Setting / Background Style */}
+          {/* Setting / Surface Style */}
           <div className="space-y-1.5">
             <label htmlFor="setting-select" className="block text-xs font-medium text-zinc-200">
               Setting / Surface Style
@@ -626,23 +703,19 @@ export function AnimatePage() {
             <span className="text-emerald-500/60">·</span>
             <span>3-Axis Gimbal</span>
             <span className="text-emerald-500/60">·</span>
-            <span>Clean Hard Cuts</span>
+            <span>Auto-Saved</span>
           </div>
 
           <Button
             type="submit"
             variant="primary"
-            disabled={generateMutation.isPending || selectedRefs.length === 0}
+            disabled={isBusy || selectedRefs.length === 0}
             className="w-full h-10 justify-center text-xs sm:text-sm font-semibold"
           >
-            {generateMutation.isPending ? (
+            {isBusy ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>
-                  {generateCleanHero
-                    ? 'Generating hands-free thumbnail & storyboard (~25–40s)...'
-                    : 'Planning scenes & generating storyboard (~15–25s)...'}
-                </span>
+                <span>{runningJob?.stepMessage || 'Generating & saving to workspace...'}</span>
               </>
             ) : (
               <>
@@ -657,9 +730,79 @@ export function AnimatePage() {
           </Button>
         </form>
 
-        {/* Right Column: Generated Hands-Free Thumbnail + Storyboard + Prompt + Downloads */}
+        {/* Right Column: Saved History + Active Output */}
         <div className="lg:col-span-7 space-y-4">
-          {!result && !generateMutation.isPending && (
+          {/* Saved Storyboards History Strip */}
+          {savedJobs.length > 0 && (
+            <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                  <History className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Saved for {activeProduct?.name} ({savedJobs.length})</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void jobsQuery.refetch()}
+                  className="text-[11px] text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1"
+                >
+                  <RefreshCw className={cn('w-3 h-3', jobsQuery.isFetching && 'animate-spin')} />
+                  <span>Sync</span>
+                </button>
+              </div>
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {savedJobs.map((job) => {
+                  const isActive = activeJob?.jobId === job.jobId;
+                  return (
+                    <div
+                      key={job.jobId}
+                      onClick={() => setSelectedJobId(job.jobId)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') setSelectedJobId(job.jobId);
+                      }}
+                      className={cn(
+                        'shrink-0 rounded-xl border px-2.5 py-2 flex items-center gap-2.5 cursor-pointer transition-colors max-w-[240px]',
+                        isActive
+                          ? 'border-amber-400/70 bg-amber-400/10 text-zinc-100'
+                          : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700'
+                      )}
+                    >
+                      {job.status === 'generating' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400 shrink-0" />
+                      ) : job.status === 'failed' ? (
+                        <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold truncate">
+                          {job.sceneCount} scenes · {job.durationSec}s
+                        </p>
+                        <p className="text-[10px] text-zinc-400 truncate flex items-center gap-1">
+                          <Clock className="w-2.5 h-2.5 shrink-0" />
+                          <span>{formatShortTime(job.createdAt)}</span>
+                        </p>
+                      </div>
+                      {job.status !== 'generating' && (
+                        <button
+                          type="button"
+                          onClick={(e) => void handleDeleteJob(job.jobId, e)}
+                          title="Delete saved storyboard"
+                          className="p-1 rounded-md text-zinc-500 hover:text-red-400 hover:bg-zinc-900 transition-colors"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Empty State */}
+          {!activeJob && !isBusy && (
             <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/40 p-8 sm:p-12 text-center space-y-3">
               <div className="mx-auto w-12 h-12 rounded-2xl bg-amber-400/10 border border-amber-400/25 flex items-center justify-center">
                 <Wand2 className="w-5 h-5 text-amber-400" />
@@ -671,36 +814,63 @@ export function AnimatePage() {
                 <p className="text-xs text-zinc-400 leading-relaxed">
                   Select 1–3 product angle references (hands/people are automatically removed), pick
                   scenes (default 3) and duration (default 8s), and click{' '}
-                  <strong>Generate</strong>. You&apos;ll get a clean hands-free 9:16 hero thumbnail,
-                  matching storyboard sheet, and Google Flow prompt ready to download.
+                  <strong>Generate</strong>. Results save automatically so you can switch apps anytime.
                 </p>
               </div>
             </div>
           )}
 
-          {generateMutation.isPending && (
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-10 text-center space-y-3">
+          {/* Active Generating State (from live Firestore job OR local mutation) */}
+          {(activeJob?.status === 'generating' || (!activeJob && generateMutation.isPending)) && (
+            <div className="rounded-2xl border border-amber-400/30 bg-zinc-900/70 p-8 text-center space-y-3">
               <Loader2 className="w-8 h-8 animate-spin text-amber-400 mx-auto" />
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-zinc-100">
-                  {generateCleanHero
-                    ? `Creating Hands-Free 9:16 Thumbnail & ${sceneCount}-Scene Storyboard...`
-                    : `Generating ${sceneCount}-Scene Storyboard & Flow Prompt...`}
+                  {activeJob?.stepMessage ||
+                    (generateCleanHero
+                      ? `Creating Hands-Free 9:16 Thumbnail & ${sceneCount}-Scene Storyboard...`
+                      : `Generating ${sceneCount}-Scene Storyboard & Flow Prompt...`)}
                 </p>
-                <p className="text-xs text-zinc-400">
-                  Inspecting {selectedRefs.length} reference angle{selectedRefs.length > 1 ? 's' : ''},
-                  removing hands/people, and locking 1:1 product details across every panel.
+                <p className="text-xs text-zinc-400 max-w-md mx-auto">
+                  Saved automatically in your workspace — you can switch apps or lock your screen and
+                  come back here to download your finished files.
                 </p>
               </div>
+              {activeJob?.cleanHeroImageUrl && (
+                <div className="pt-2 flex flex-col items-center gap-2">
+                  <span className="text-[11px] text-emerald-300 font-medium">
+                    ✓ Clean 9:16 Thumbnail ready — rendering storyboard now...
+                  </span>
+                  <img
+                    src={activeJob.cleanHeroImageUrl}
+                    alt="Clean Hands-Free Thumbnail Preview"
+                    className="w-36 rounded-xl border border-zinc-700"
+                  />
+                </div>
+              )}
             </div>
           )}
 
-          {result && !generateMutation.isPending && (
+          {/* Failed State */}
+          {activeJob?.status === 'failed' && (
+            <div className="rounded-2xl border border-red-500/35 bg-red-500/10 p-5 space-y-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-red-200">
+                <AlertTriangle className="w-4 h-4 text-red-400" />
+                <span>Generation Failed</span>
+              </div>
+              <p className="text-xs text-red-200/80">
+                {activeJob.error || 'Something went wrong while generating this storyboard.'}
+              </p>
+            </div>
+          )}
+
+          {/* Completed Output */}
+          {activeJob?.status === 'completed' && (
             <div className="space-y-4">
-              {result.warning && (
+              {activeJob.warning && (
                 <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <span>{result.warning}</span>
+                  <span>{activeJob.warning}</span>
                 </div>
               )}
 
@@ -709,26 +879,21 @@ export function AnimatePage() {
                 <div className="flex items-center gap-2 text-xs text-zinc-300">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>
-                    <strong>{result.sceneCount} scenes</strong> · <strong>{result.durationSec}s</strong>
-                    {result.storyboardModel ? ` · ${result.storyboardModel}` : ''}
+                    <strong>{activeJob.sceneCount} scenes</strong> ·{' '}
+                    <strong>{activeJob.durationSec}s</strong>
+                    {activeJob.storyboardModel ? ` · ${activeJob.storyboardModel}` : ''}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {result.cleanHeroImageDataUrl ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        triggerDataUrlDownload(
-                          result.cleanHeroImageDataUrl!,
-                          `${slugBase}_clean_hero_9x16.jpg`
-                        )
-                      }
+                  {activeJob.cleanHeroImageUrl ? (
+                    <a
+                      href={`${activeJob.cleanHeroImageUrl}?download=1`}
+                      download={`${slugBase}_clean_hero_9x16.jpg`}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 text-xs font-semibold transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>Download Clean Thumbnail</span>
-                    </Button>
+                    </a>
                   ) : primaryRef ? (
                     <Button
                       type="button"
@@ -741,21 +906,15 @@ export function AnimatePage() {
                     </Button>
                   ) : null}
 
-                  {result.storyboardImageDataUrl && (
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      onClick={() =>
-                        triggerDataUrlDownload(
-                          result.storyboardImageDataUrl!,
-                          `${slugBase}_storyboard_${result.sceneCount}scenes_${result.durationSec}s.jpg`
-                        )
-                      }
+                  {activeJob.storyboardImageUrl && (
+                    <a
+                      href={`${activeJob.storyboardImageUrl}?download=1`}
+                      download={`${slugBase}_storyboard_${activeJob.sceneCount}scenes_${activeJob.durationSec}s.jpg`}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-semibold transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>Download Storyboard</span>
-                    </Button>
+                    </a>
                   )}
 
                   <Button
@@ -764,8 +923,8 @@ export function AnimatePage() {
                     size="sm"
                     onClick={() =>
                       triggerTextDownload(
-                        `${result.flowPrompt}\n`,
-                        `${slugBase}_flow_prompt_${result.sceneCount}scenes_${result.durationSec}s.txt`
+                        `${activeJob.flowPrompt}\n`,
+                        `${slugBase}_flow_prompt_${activeJob.sceneCount}scenes_${activeJob.durationSec}s.txt`
                       )
                     }
                   >
@@ -776,20 +935,20 @@ export function AnimatePage() {
               </div>
 
               {/* Generated Visuals: Clean Hands-Free Hero + Storyboard Side by Side */}
-              {(result.cleanHeroImageDataUrl || result.storyboardImageDataUrl) && (
+              {(activeJob.cleanHeroImageUrl || activeJob.storyboardImageUrl) && (
                 <div
                   className={cn(
                     'grid gap-4',
-                    result.cleanHeroImageDataUrl && result.storyboardImageDataUrl
+                    activeJob.cleanHeroImageUrl && activeJob.storyboardImageUrl
                       ? 'grid-cols-1 sm:grid-cols-12'
                       : 'grid-cols-1'
                   )}
                 >
-                  {result.cleanHeroImageDataUrl && (
+                  {activeJob.cleanHeroImageUrl && (
                     <div
                       className={cn(
                         'rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden flex flex-col',
-                        result.storyboardImageDataUrl ? 'sm:col-span-5' : ''
+                        activeJob.storyboardImageUrl ? 'sm:col-span-5' : ''
                       )}
                     >
                       <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
@@ -812,8 +971,8 @@ export function AnimatePage() {
                           className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-[260px] w-full focus:outline-none"
                         >
                           <img
-                            src={result.cleanHeroImageDataUrl}
-                            alt={`${result.productName} Clean Hands-Free Hero`}
+                            src={activeJob.cleanHeroImageUrl}
+                            alt={`${activeJob.productName} Clean Hands-Free Hero`}
                             className="w-full h-auto object-contain"
                           />
                           <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
@@ -825,16 +984,16 @@ export function AnimatePage() {
                     </div>
                   )}
 
-                  {result.storyboardImageDataUrl && (
+                  {activeJob.storyboardImageUrl && (
                     <div
                       className={cn(
                         'rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden flex flex-col',
-                        result.cleanHeroImageDataUrl ? 'sm:col-span-7' : ''
+                        activeJob.cleanHeroImageUrl ? 'sm:col-span-7' : ''
                       )}
                     >
                       <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-zinc-200 truncate">
-                          2. Product Storyboard ({result.sceneCount} Scenes · {result.durationSec}s)
+                          2. Product Storyboard ({activeJob.sceneCount} Scenes · {activeJob.durationSec}s)
                         </span>
                         <Button
                           type="button"
@@ -852,8 +1011,8 @@ export function AnimatePage() {
                           className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-md w-full focus:outline-none"
                         >
                           <img
-                            src={result.storyboardImageDataUrl}
-                            alt={`${result.productName} Storyboard`}
+                            src={activeJob.storyboardImageUrl}
+                            alt={`${activeJob.productName} Storyboard`}
                             className="w-full h-auto object-contain"
                           />
                           <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
@@ -872,11 +1031,11 @@ export function AnimatePage() {
                 <div className="px-4 py-2.5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-semibold text-zinc-100">
-                      Google Flow Prompt (Ingredients to Video · 9:16 · {result.durationSec}s)
+                      Google Flow Prompt (Ingredients to Video · 9:16 · {activeJob.durationSec}s)
                     </h3>
                     <p className="text-[11px] text-zinc-400">
                       Attach <strong>ONLY 2 images</strong> in Flow:{' '}
-                      {result.cleanHeroImageDataUrl ? 'Clean Hands-Free Thumbnail' : 'Primary Thumbnail'} +{' '}
+                      {activeJob.cleanHeroImageUrl ? 'Clean Hands-Free Thumbnail' : 'Primary Thumbnail'} +{' '}
                       Storyboard. Turn ON <strong>Return silent videos</strong> in Flow settings to avoid audio errors.
                     </p>
                   </div>
@@ -884,7 +1043,7 @@ export function AnimatePage() {
                     type="button"
                     variant="secondary"
                     size="sm"
-                    onClick={() => void copyText(result.flowPrompt, 'flow')}
+                    onClick={() => void copyText(activeJob.flowPrompt, 'flow')}
                   >
                     {copiedFlow ? (
                       <>
@@ -900,7 +1059,7 @@ export function AnimatePage() {
                   </Button>
                 </div>
                 <pre className="p-4 text-xs text-zinc-200 font-mono whitespace-pre-wrap leading-relaxed bg-zinc-950/80 overflow-x-auto">
-                  {result.flowPrompt}
+                  {activeJob.flowPrompt}
                 </pre>
               </div>
 
@@ -908,13 +1067,13 @@ export function AnimatePage() {
               <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-                    Scene Breakdown ({result.scenes.length})
+                    Scene Breakdown ({activeJob.scenes.length})
                   </h3>
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => void copyText(result.storyboardPrompt, 'storyboard')}
+                    onClick={() => void copyText(activeJob.storyboardPrompt, 'storyboard')}
                   >
                     {copiedBoardPrompt ? (
                       <>
@@ -930,7 +1089,7 @@ export function AnimatePage() {
                   </Button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {result.scenes.map((scene) => (
+                  {activeJob.scenes.map((scene) => (
                     <div
                       key={scene.number}
                       className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 space-y-1.5"
@@ -967,63 +1126,51 @@ export function AnimatePage() {
         <DialogContent
           title={
             zoomTarget === 'hero'
-              ? `${result?.productTitle || activeProduct?.name || 'Product'} · Clean Hands-Free Thumbnail`
-              : `${result?.productTitle || activeProduct?.name || 'Product'} · Product Storyboard`
+              ? `${activeJob?.productTitle || activeProduct?.name || 'Product'} · Clean Hands-Free Thumbnail`
+              : `${activeJob?.productTitle || activeProduct?.name || 'Product'} · Product Storyboard`
           }
           subtitle={
             zoomTarget === 'hero'
               ? '9:16 Hands-Free Product Lock for Google Flow'
-              : `${result?.sceneCount || sceneCount} scenes · ${result?.durationSec || durationSec}s · 9:16 Google Flow`
+              : `${activeJob?.sceneCount || sceneCount} scenes · ${activeJob?.durationSec || durationSec}s · 9:16 Google Flow`
           }
         >
           <div className="flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden p-2">
-            {zoomTarget === 'hero' && result?.cleanHeroImageDataUrl && (
+            {zoomTarget === 'hero' && activeJob?.cleanHeroImageUrl && (
               <img
-                src={result.cleanHeroImageDataUrl}
+                src={activeJob.cleanHeroImageUrl}
                 alt="Generated Clean Hands-Free Thumbnail"
                 className="max-h-[75dvh] w-auto max-w-full rounded-lg object-contain"
               />
             )}
-            {zoomTarget === 'storyboard' && result?.storyboardImageDataUrl && (
+            {zoomTarget === 'storyboard' && activeJob?.storyboardImageUrl && (
               <img
-                src={result.storyboardImageDataUrl}
+                src={activeJob.storyboardImageUrl}
                 alt="Generated Product Storyboard"
                 className="max-h-[75dvh] w-auto max-w-full rounded-lg object-contain"
               />
             )}
           </div>
           <div className="px-3.5 py-2.5 border-t border-zinc-800 flex items-center justify-end gap-2 shrink-0 bg-zinc-950">
-            {zoomTarget === 'hero' && result?.cleanHeroImageDataUrl && (
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={() =>
-                  triggerDataUrlDownload(
-                    result.cleanHeroImageDataUrl!,
-                    `${slugBase}_clean_hero_9x16.jpg`
-                  )
-                }
+            {zoomTarget === 'hero' && activeJob?.cleanHeroImageUrl && (
+              <a
+                href={`${activeJob.cleanHeroImageUrl}?download=1`}
+                download={`${slugBase}_clean_hero_9x16.jpg`}
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-semibold transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Download Clean Thumbnail JPG</span>
-              </Button>
+              </a>
             )}
-            {zoomTarget === 'storyboard' && result?.storyboardImageDataUrl && (
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={() =>
-                  triggerDataUrlDownload(
-                    result.storyboardImageDataUrl!,
-                    `${slugBase}_storyboard_${result.sceneCount}scenes_${result.durationSec}s.jpg`
-                  )
-                }
+            {zoomTarget === 'storyboard' && activeJob?.storyboardImageUrl && (
+              <a
+                href={`${activeJob.storyboardImageUrl}?download=1`}
+                download={`${slugBase}_storyboard_${activeJob.sceneCount}scenes_${activeJob.durationSec}s.jpg`}
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-semibold transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Download Storyboard JPG</span>
-              </Button>
+              </a>
             )}
           </div>
         </DialogContent>

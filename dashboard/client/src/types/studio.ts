@@ -154,6 +154,7 @@ export interface StoryboardSceneItem {
 }
 
 export interface StoryboardGenerateRequest {
+  productSlug?: string;
   productName: string;
   sceneCount: number;
   durationSec: number;
@@ -163,22 +164,33 @@ export interface StoryboardGenerateRequest {
   references: StoryboardReferencePayload[];
 }
 
-export interface StoryboardGenerateResponse {
+export interface StoryboardJob {
   ok: boolean;
+  jobId: string;
+  productSlug: string;
   productName: string;
   productTitle: string;
   sceneCount: number;
   durationSec: number;
   setting: StoryboardSettingKey;
+  generateCleanHero: boolean;
+  status: 'generating' | 'completed' | 'failed';
+  step: string;
+  stepMessage: string;
   scenes: StoryboardSceneItem[];
   flowPrompt: string;
   storyboardPrompt: string;
-  cleanHeroImageDataUrl: string | null;
+  cleanHeroImageUrl: string | null;
   cleanHeroMimeType: string;
-  storyboardImageDataUrl: string | null;
+  storyboardImageUrl: string | null;
   storyboardMimeType: string;
   storyboardModel: string | null;
   warning: string | null;
-  generatedAt: string;
+  error: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  generatedAt: string | null;
 }
+
+export type StoryboardGenerateResponse = StoryboardJob;
 

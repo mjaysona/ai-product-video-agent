@@ -1051,7 +1051,189 @@ async function callGeminiGenerateContent(apiKey, model, payload, timeoutMs = 60_
   }
 }
 
+const STORYBOARD_ASSET_CHUNK_CHARS = 700_000;
+const STALE_JOB_MS = 4 * 60 * 1000;
+
+async function saveStoryboardAsset(jobRef, kind, mimeType, base64Data) {
+  const chunks = [];
+  for (let i = 0; i < base64Data.length; i += STORYBOARD_ASSET_CHUNK_CHARS) {
+    chunks.push(base64Data.slice(i, i + STORYBOARD_ASSET_CHUNK_CHARS));
+  }
+  const batch = adminDb.batch();
+  for (let i = 0; i < chunks.length; i += 1) {
+    const docRef = jobRef.collection('assets').doc(`${kind}_${i}`);
+    batch.set(docRef, {
+      kind,
+      index: i,
+      mimeType,
+      data: chunks[i],
+    });
+  }
+  await batch.commit();
+  return chunks.length;
+}
+
+async function loadStoryboardAsset(jobRef, kind, expectedChunks) {
+  const count = Math.max(1, Number(expectedChunks || 1));
+  const snaps = await Promise.all(
+    Array.from({ length: count }, (_, i) => jobRef.collection('assets').doc(`${kind}_${i}`).get())
+  );
+  let mimeType = 'image/jpeg';
+  let combined = '';
+  for (const snap of snaps) {
+    if (!snap.exists) return null;
+    const d = snap.data() || {};
+    if (d.mimeType) mimeType = d.mimeType;
+    combined += String(d.data || '');
+  }
+  if (!combined) return null;
+  return { mimeType, buffer: Buffer.from(combined, 'base64') };
+}
+
+function serializeStoryboardJob(data) {
+  if (!data) return null;
+  const jobId = String(data.jobId || '');
+  const updatedMs = Date.parse(data.updatedAt || data.createdAt || '') || 0;
+  let status = data.status || 'completed';
+  let error = data.error || null;
+  if (status === 'generating' && updatedMs > 0 && Date.now() - updatedMs > STALE_JOB_MS) {
+    status = 'failed';
+    error = 'Generation timed out on the server. Please try again.';
+  }
+  return {
+    ok: status === 'completed',
+    jobId,
+    productSlug: data.productSlug || '',
+    productName: data.productName || 'Product',
+    productTitle: data.productTitle || data.productName || 'PRODUCT',
+    sceneCount: Number(data.sceneCount || 3),
+    durationSec: Number(data.durationSec || 8),
+    setting: data.setting || 'cozy_desk',
+    generateCleanHero: data.generateCleanHero !== false,
+    status,
+    step: data.step || status,
+    stepMessage: data.stepMessage || '',
+    scenes: Array.isArray(data.scenes) ? data.scenes : [],
+    flowPrompt: data.flowPrompt || '',
+    storyboardPrompt: data.storyboardPrompt || '',
+    cleanHeroImageUrl: data.hasCleanHero ? `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/hero` : null,
+    cleanHeroMimeType: data.cleanHeroMimeType || 'image/jpeg',
+    storyboardImageUrl: data.hasStoryboard ? `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/storyboard` : null,
+    storyboardMimeType: data.storyboardMimeType || 'image/jpeg',
+    storyboardModel: data.storyboardModel || null,
+    warning: data.warning || null,
+    error,
+    createdAt: data.createdAt || null,
+    updatedAt: data.updatedAt || null,
+    generatedAt: data.generatedAt || null,
+  };
+}
+
+// List saved & in-progress storyboard jobs for the signed-in allowlisted user
+app.get('/api/storyboard/jobs', requireAllowedUser, async (req, res) => {
+  try {
+    const email = req.studioAuth.email;
+    const productSlug = String(req.query.productSlug || '').trim();
+    const snap = await adminDb
+      .collection('storyboard_jobs')
+      .where('ownerEmail', '==', email)
+      .get();
+
+    const items = [];
+    for (const docSnap of snap.docs) {
+      const d = docSnap.data() || {};
+      if (productSlug && d.productSlug !== productSlug) continue;
+      items.push(serializeStoryboardJob({ ...d, jobId: d.jobId || docSnap.id }));
+    }
+    items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ jobs: items.slice(0, 20) });
+  } catch (err) {
+    console.error('List storyboard jobs error:', err);
+    return res.status(500).json({ error: 'Failed to load saved storyboards.' });
+  }
+});
+
+// Serve saved clean hero or storyboard image with optional ?download=1 header
+app.get('/api/storyboard/jobs/:jobId/image/:kind', requireAllowedUser, async (req, res) => {
+  try {
+    const jobId = String(req.params.jobId || '').trim();
+    const kind = String(req.params.kind || '').trim();
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(jobId) || !['hero', 'storyboard'].includes(kind)) {
+      return res.status(400).json({ error: 'Invalid storyboard image path.' });
+    }
+    const jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
+    const snap = await jobRef.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Storyboard job not found.' });
+    }
+    const data = snap.data() || {};
+    if (data.ownerEmail !== req.studioAuth.email) {
+      return res.status(403).json({ error: 'Access denied.' });
+    }
+    const hasAsset = kind === 'hero' ? data.hasCleanHero : data.hasStoryboard;
+    const chunkCount = kind === 'hero' ? data.cleanHeroChunks : data.storyboardChunks;
+    if (!hasAsset) {
+      return res.status(404).json({ error: 'Image not available for this storyboard.' });
+    }
+    const asset = await loadStoryboardAsset(jobRef, kind, chunkCount);
+    if (!asset) {
+      return res.status(404).json({ error: 'Image data not found.' });
+    }
+    const ext = asset.mimeType === 'image/png' ? 'png' : asset.mimeType === 'image/webp' ? 'webp' : 'jpg';
+    const safeBase = String(data.productSlug || data.productName || 'product')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'product';
+    const downloadName =
+      kind === 'hero'
+        ? `${safeBase}_clean_hero_9x16.${ext}`
+        : `${safeBase}_storyboard_${data.sceneCount || 3}scenes_${data.durationSec || 8}s.${ext}`;
+
+    res.setHeader('Content-Type', asset.mimeType);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    if (req.query.download === '1' || req.query.download === 'true') {
+      res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
+    }
+    return res.send(asset.buffer);
+  } catch (err) {
+    console.error('Load storyboard image error:', err);
+    return res.status(500).json({ error: 'Could not load storyboard image.' });
+  }
+});
+
+// Delete a saved storyboard job & its chunked image assets
+app.delete('/api/storyboard/jobs/:jobId', requireAllowedUser, async (req, res) => {
+  try {
+    const jobId = String(req.params.jobId || '').trim();
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(jobId)) {
+      return res.status(400).json({ error: 'Invalid job ID.' });
+    }
+    const jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
+    const snap = await jobRef.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Storyboard not found.' });
+    }
+    const data = snap.data() || {};
+    if (data.ownerEmail !== req.studioAuth.email) {
+      return res.status(403).json({ error: 'Access denied.' });
+    }
+    const assetsSnap = await jobRef.collection('assets').get();
+    const batch = adminDb.batch();
+    for (const d of assetsSnap.docs) {
+      batch.delete(d.ref);
+    }
+    batch.delete(jobRef);
+    await batch.commit();
+    return res.json({ ok: true, deletedId: jobId });
+  } catch (err) {
+    console.error('Delete storyboard job error:', err);
+    return res.status(500).json({ error: 'Failed to delete storyboard.' });
+  }
+});
+
 app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
+  let jobRef = null;
   try {
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey) {
@@ -1060,10 +1242,16 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
       });
     }
 
+    const ownerEmail = req.studioAuth.email;
+    const productSlug = String(req.body?.productSlug || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '')
+      .slice(0, 100);
     const productName = String(req.body?.productName || 'Product').trim().slice(0, 120) || 'Product';
     const sceneCount = Number(req.body?.sceneCount ?? 3);
     const durationSec = Number(req.body?.durationSec ?? 8);
-    const settingKey = String(req.body?.setting || 'match_thumbnail');
+    const settingKey = String(req.body?.setting || 'cozy_desk');
     const customNotes = String(req.body?.notes || '').trim().slice(0, 400);
     const generateCleanHero = req.body?.generateCleanHero !== false;
 
@@ -1077,6 +1265,35 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
     const refs = loadReferenceImages(req.body?.references);
     const windows = buildEvenSceneWindows(sceneCount, durationSec);
     const settingInstruction = SETTING_PRESETS[settingKey] || SETTING_PRESETS.match_thumbnail;
+
+    // Persist job immediately in Firestore so switching apps never loses progress/output
+    const jobId = `sb_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const createdAt = new Date().toISOString();
+    jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
+    await jobRef.set({
+      jobId,
+      ownerEmail,
+      productSlug: productSlug || 'custom',
+      productName,
+      productTitle: productName.toUpperCase(),
+      sceneCount,
+      durationSec,
+      setting: settingKey,
+      generateCleanHero,
+      notes: customNotes,
+      status: 'generating',
+      step: 'planning',
+      stepMessage: `Step 1/${generateCleanHero ? 3 : 2}: Planning ${sceneCount} hands-free scenes & Flow prompt...`,
+      hasCleanHero: false,
+      hasStoryboard: false,
+      scenes: [],
+      flowPrompt: '',
+      storyboardPrompt: '',
+      warning: null,
+      error: null,
+      createdAt,
+      updatedAt: createdAt,
+    });
 
     const refImageParts = refs.map((r) => ({
       inlineData: { mimeType: r.mimeType, data: r.base64 },
@@ -1155,7 +1372,6 @@ Return STRICT JSON matching this exact schema:
       throw plannerErr || new Error('Gemini planner did not return a valid storyboard plan.');
     }
 
-    // Normalize scenes to match exact requested sceneCount and computed timestamps
     const normalizedScenes = windows.map((w, idx) => {
       const src = plan.scenes[idx] || plan.scenes[plan.scenes.length - 1] || {};
       const isLast = idx === windows.length - 1;
@@ -1177,7 +1393,6 @@ Return STRICT JSON matching this exact schema:
     const productIdentity = String(plan.productIdentity || productName).trim();
     const settingSummary = String(plan.settingSummary || settingInstruction).trim();
 
-    // Build the exact tightened, Flow-safe Google Flow prompt (with quiet room-tone Audio cue to avoid Veo Audio Generation Failed)
     const sequenceChain = normalizedScenes.map((s) => s.number).join(' -> ');
     const flowLines = normalizedScenes.map((s, idx) => {
       const prefix = idx === 0 ? `Scene ${s.number}:` : `CLEAN HARD CUT to Scene ${s.number}:`;
@@ -1186,18 +1401,27 @@ Return STRICT JSON matching this exact schema:
     const flowPrompt = [
       `Produce a continuous full-screen 9:16 commercial product video containing ONLY the exact ${sceneCount} scene${sceneCount === 1 ? '' : 's'} shown in the attached Product Storyboard in strict chronological order (${sequenceChain}). Render every shot edge-to-edge full-screen with no storyboard borders, no grid lines, no on-screen text, no extra scenes, and no whip or mirror transitions. Filmed on a heavy professional 3-axis motorized gimbal with calm, slow, constant-speed motion, locked level horizon, zero camera shake, and zero zoom pumping. Keep the exact product (${productIdentity}) and hands-free setting (${settingSummary}) 100% consistent across every shot:`,
       ...flowLines,
-      'Audio: soft quiet indoor studio room tone, gentle subtle ambient stillness, no speech, no music.',
     ].join('\n');
 
     const imageModels = ['gemini-nano-banana-3', 'gemini-3.1-flash-lite-image', 'gemini-2.5-flash-image'];
 
     // Step 2 (Optional, Default ON): Generate Clean Hands-Free 9:16 Hero Thumbnail on Desk/Surface
-    let cleanHeroImageDataUrl = null;
+    let cleanHeroBase64 = null;
     let cleanHeroMimeType = 'image/jpeg';
     let cleanHeroPart = null;
+    let cleanHeroChunks = 0;
     let heroWarning = null;
 
     if (generateCleanHero) {
+      await jobRef.update({
+        step: 'generating_hero',
+        stepMessage: 'Step 2/3: Creating 100% hands-free 9:16 desk thumbnail...',
+        productTitle,
+        scenes: normalizedScenes,
+        flowPrompt,
+        updatedAt: new Date().toISOString(),
+      });
+
       const cleanHeroPrompt = `Photorealistic 9:16 vertical product hero photograph of the EXACT product from the attached reference image(s) (${productIdentity}) standing/resting neatly upright and centered on the surface in this cohesive setting: ${settingSummary}. ${String(plan.cleanHeroPrompt || '')} STRICT REQUIREMENTS: Completely remove any hands, fingers, arms, tattoos, clothing, or people seen in the reference images — this MUST be a 100% hands-free, people-free studio product photograph. Preserve the exact product 1:1 (exact color, material grain, stitching, hardware, zippers, logo spelling, shape) with zero invented parts, comfortable breathing space on both left and right sides so it does not crowd the frame, realistic soft grounded contact shadow on the surface, creamy f/1.4 shallow depth of field, clean clutter-free background, no text overlays, no watermarks.`;
 
       for (const imModel of imageModels) {
@@ -1218,9 +1442,9 @@ Return STRICT JSON matching this exact schema:
           const imgPart = parts.find((p) => p.inlineData && p.inlineData.data);
           if (imgPart) {
             cleanHeroMimeType = imgPart.inlineData.mimeType || 'image/jpeg';
-            cleanHeroImageDataUrl = `data:${cleanHeroMimeType};base64,${imgPart.inlineData.data}`;
+            cleanHeroBase64 = imgPart.inlineData.data;
             cleanHeroPart = {
-              inlineData: { mimeType: cleanHeroMimeType, data: imgPart.inlineData.data },
+              inlineData: { mimeType: cleanHeroMimeType, data: cleanHeroBase64 },
             };
             break;
           }
@@ -1229,9 +1453,24 @@ Return STRICT JSON matching this exact schema:
           heroWarning = err.message || 'Clean hero generation failed.';
         }
       }
+      if (cleanHeroBase64) {
+        cleanHeroChunks = await saveStoryboardAsset(jobRef, 'hero', cleanHeroMimeType, cleanHeroBase64);
+      }
     }
 
-    // Build the exact Brand Shoot Storyboard Sheet image prompt (anchored to cleanHeroPart when available!)
+    // Step 3: Generate the 2:3 Product Storyboard Sheet anchored to Clean Hero
+    await jobRef.update({
+      step: 'generating_storyboard',
+      stepMessage: `Step ${generateCleanHero ? '3/3' : '2/2'}: Rendering ${sceneCount}-scene Product Storyboard...`,
+      productTitle,
+      scenes: normalizedScenes,
+      flowPrompt,
+      hasCleanHero: Boolean(cleanHeroBase64),
+      cleanHeroMimeType,
+      cleanHeroChunks,
+      updatedAt: new Date().toISOString(),
+    });
+
     const panelSpecs = normalizedScenes
       .map(
         (s) =>
@@ -1243,15 +1482,14 @@ Return STRICT JSON matching this exact schema:
 ${panelSpecs}
 Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${sceneCount === 1 ? '' : 's'} total, 100% hands-free photorealistic product photography inside every panel, comfortable breathing room around the product, legible clean minimalist English typography, zero typos, zero extra panels, zero watermarks.`;
 
-    // Step 3: Generate the 2:3 Product Storyboard Sheet Image with Nano Banana 3
-    // Anchor on cleanHeroPart first (plus up to 2 original refs) so Hero + Panel 01 match 1:1
     const storyboardRefParts = cleanHeroPart
       ? [cleanHeroPart, ...refImageParts.slice(0, 2)]
       : refImageParts;
 
-    let storyboardImageDataUrl = null;
+    let storyboardBase64 = null;
     let storyboardMimeType = 'image/jpeg';
     let storyboardModel = null;
+    let storyboardChunks = 0;
     let imageWarning = null;
 
     for (const imModel of imageModels) {
@@ -1272,7 +1510,7 @@ Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${scene
         const imgPart = parts.find((p) => p.inlineData && p.inlineData.data);
         if (imgPart) {
           storyboardMimeType = imgPart.inlineData.mimeType || 'image/jpeg';
-          storyboardImageDataUrl = `data:${storyboardMimeType};base64,${imgPart.inlineData.data}`;
+          storyboardBase64 = imgPart.inlineData.data;
           storyboardModel = imModel;
           break;
         }
@@ -1282,36 +1520,76 @@ Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${scene
       }
     }
 
+    if (storyboardBase64) {
+      storyboardChunks = await saveStoryboardAsset(jobRef, 'storyboard', storyboardMimeType, storyboardBase64);
+    }
+
     const warnings = [];
-    if (generateCleanHero && !cleanHeroImageDataUrl) {
+    if (generateCleanHero && !cleanHeroBase64) {
       warnings.push(`Clean hands-free hero could not be generated (${heroWarning || 'model error'}).`);
     }
-    if (!storyboardImageDataUrl) {
+    if (!storyboardBase64) {
       warnings.push(
         `Could not generate storyboard image directly (${imageWarning || 'quota/model error'}). You can still copy the Storyboard Prompt and Flow Prompt below.`
       );
     }
 
-    return res.json({
-      ok: true,
+    const finishedAt = new Date().toISOString();
+    const finalDoc = {
+      jobId,
+      ownerEmail,
+      productSlug: productSlug || 'custom',
       productName,
       productTitle,
       sceneCount,
       durationSec,
       setting: settingKey,
+      generateCleanHero,
+      notes: customNotes,
+      status: 'completed',
+      step: 'completed',
+      stepMessage: 'Done',
       scenes: normalizedScenes,
       flowPrompt,
       storyboardPrompt,
-      cleanHeroImageDataUrl,
+      hasCleanHero: Boolean(cleanHeroBase64),
       cleanHeroMimeType,
-      storyboardImageDataUrl,
+      cleanHeroChunks,
+      hasStoryboard: Boolean(storyboardBase64),
       storyboardMimeType,
+      storyboardChunks,
       storyboardModel,
       warning: warnings.length ? warnings.join(' ') : null,
-      generatedAt: new Date().toISOString(),
-    });
+      error: null,
+      createdAt,
+      updatedAt: finishedAt,
+      generatedAt: finishedAt,
+    };
+
+    await jobRef.set(finalDoc, { merge: true });
+
+    if (res.writableEnded || res.destroyed) {
+      return;
+    }
+    return res.json(serializeStoryboardJob(finalDoc));
   } catch (err) {
     console.error('Storyboard generate error:', err);
+    if (jobRef) {
+      try {
+        await jobRef.update({
+          status: 'failed',
+          step: 'failed',
+          stepMessage: 'Failed',
+          error: err.message || 'Failed to generate storyboard and prompt.',
+          updatedAt: new Date().toISOString(),
+        });
+      } catch (updateErr) {
+        console.warn('Could not persist failed job status:', updateErr.message);
+      }
+    }
+    if (res.writableEnded || res.destroyed) {
+      return;
+    }
     return res.status(err.status || 500).json({
       error: err.message || 'Failed to generate storyboard and prompt.',
     });

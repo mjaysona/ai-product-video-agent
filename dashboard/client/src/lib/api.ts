@@ -188,7 +188,27 @@ export function useConnectTikTokCodeMutation(getIdToken: () => Promise<string | 
   });
 }
 
+export function useStoryboardJobsQuery(productSlug: string | undefined, enabled: boolean) {
+  return useQuery<{ jobs: StoryboardGenerateResponse[] }>({
+    queryKey: ['storyboard-jobs', productSlug || 'all'],
+    queryFn: async () => {
+      const qs = productSlug ? `?productSlug=${encodeURIComponent(productSlug)}` : '';
+      const resp = await fetch(`/api/storyboard/jobs${qs}`, { credentials: 'same-origin' });
+      if (!resp.ok) throw new Error('Failed to load saved storyboards.');
+      return resp.json();
+    },
+    enabled,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    refetchInterval: (query) => {
+      const jobs = query.state.data?.jobs || [];
+      return jobs.some((j) => j.status === 'generating') ? 2500 : false;
+    },
+  });
+}
+
 export function useGenerateStoryboardMutation(getIdToken: () => Promise<string | null>) {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: StoryboardGenerateRequest): Promise<StoryboardGenerateResponse> => {
       const token = await getIdToken();
@@ -198,17 +218,54 @@ export function useGenerateStoryboardMutation(getIdToken: () => Promise<string |
       if (token) {
         headers.Authorization = `Bearer ${token}`;
       }
-      const resp = await fetch('/api/storyboard/generate', {
-        method: 'POST',
+      // Trigger a quick background refresh shortly after request starts so Firestore "generating" doc appears immediately
+      const kick = setTimeout(() => {
+        void qc.invalidateQueries({ queryKey: ['storyboard-jobs'] });
+      }, 900);
+      try {
+        const resp = await fetch('/api/storyboard/generate', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify(input),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(data.error || `Storyboard generation failed (HTTP ${resp.status}).`);
+        }
+        return data as StoryboardGenerateResponse;
+      } finally {
+        clearTimeout(kick);
+      }
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['storyboard-jobs'] });
+    },
+  });
+}
+
+export function useDeleteStoryboardJobMutation(getIdToken: () => Promise<string | null>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (jobId: string) => {
+      const token = await getIdToken();
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+      const resp = await fetch(`/api/storyboard/jobs/${encodeURIComponent(jobId)}`, {
+        method: 'DELETE',
         credentials: 'same-origin',
         headers,
-        body: JSON.stringify(input),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        throw new Error(data.error || `Storyboard generation failed (HTTP ${resp.status}).`);
+        throw new Error(data.error || 'Failed to delete storyboard.');
       }
-      return data as StoryboardGenerateResponse;
+      return data as { ok: boolean; deletedId: string };
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['storyboard-jobs'] });
     },
   });
 }
