@@ -134,12 +134,13 @@ export function AnimatePage() {
   const [selectedRefs, setSelectedRefs] = useState<SelectedRefItem[]>([]);
   const [sceneCount, setSceneCount] = useState<number>(3);
   const [durationSec, setDurationSec] = useState<number>(8);
-  const [setting, setSetting] = useState<StoryboardSettingKey>('match_thumbnail');
+  const [setting, setSetting] = useState<StoryboardSettingKey>('cozy_desk');
+  const [generateCleanHero, setGenerateCleanHero] = useState<boolean>(true);
   const [notes, setNotes] = useState<string>('');
   const [result, setResult] = useState<StoryboardGenerateResponse | null>(null);
   const [copiedFlow, setCopiedFlow] = useState<boolean>(false);
   const [copiedBoardPrompt, setCopiedBoardPrompt] = useState<boolean>(false);
-  const [zoomOpen, setZoomOpen] = useState<boolean>(false);
+  const [zoomTarget, setZoomTarget] = useState<'storyboard' | 'hero' | null>(null);
 
   const generateMutation = useGenerateStoryboardMutation(getIdToken);
 
@@ -285,6 +286,7 @@ export function AnimatePage() {
         sceneCount,
         durationSec,
         setting,
+        generateCleanHero,
         notes: notes.trim() || undefined,
         references: payloadRefs,
       });
@@ -564,7 +566,7 @@ export function AnimatePage() {
           {/* Setting / Background Style */}
           <div className="space-y-1.5">
             <label htmlFor="setting-select" className="block text-xs font-medium text-zinc-200">
-              Setting / Lighting Style
+              Setting / Surface Style
             </label>
             <select
               id="setting-select"
@@ -580,6 +582,24 @@ export function AnimatePage() {
             </select>
           </div>
 
+          {/* Hands-free Hero Thumbnail Toggle */}
+          <label className="flex items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={generateCleanHero}
+              onChange={(e) => setGenerateCleanHero(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-zinc-600 bg-zinc-900 accent-amber-400"
+            />
+            <div className="space-y-0.5">
+              <span className="block text-xs font-medium text-zinc-100">
+                Generate hands-free 9:16 desk thumbnail first (Recommended)
+              </span>
+              <span className="block text-[11px] text-zinc-400 leading-snug">
+                Removes hands/bodies from your references to create a clean Flow-safe hero thumbnail, then builds the storyboard from it.
+              </span>
+            </div>
+          </label>
+
           {/* Optional Direction */}
           <div className="space-y-1.5">
             <label htmlFor="storyboard-notes" className="block text-xs font-medium text-zinc-200">
@@ -590,7 +610,7 @@ export function AnimatePage() {
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="e.g. Highlight the flip-straw lid, matte texture, and open reusable straw..."
+              placeholder="e.g. Highlight leather grain, D-ring hardware, front zipper pocket..."
               className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-amber-400/50 resize-none"
             />
           </div>
@@ -602,11 +622,11 @@ export function AnimatePage() {
               <strong>{sceneCount}</strong> scene{sceneCount === 1 ? '' : 's'} × ~<strong>{perSceneSec}s</strong>
             </span>
             <span className="text-emerald-500/60">·</span>
+            <span>Hands-Free</span>
+            <span className="text-emerald-500/60">·</span>
             <span>3-Axis Gimbal</span>
             <span className="text-emerald-500/60">·</span>
             <span>Clean Hard Cuts</span>
-            <span className="text-emerald-500/60">·</span>
-            <span>Zero Grid/Text in Flow</span>
           </div>
 
           <Button
@@ -618,18 +638,26 @@ export function AnimatePage() {
             {generateMutation.isPending ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Planning scenes &amp; generating storyboard (~15–25s)...</span>
+                <span>
+                  {generateCleanHero
+                    ? 'Generating hands-free thumbnail & storyboard (~25–40s)...'
+                    : 'Planning scenes & generating storyboard (~15–25s)...'}
+                </span>
               </>
             ) : (
               <>
                 <Wand2 className="w-4 h-4" />
-                <span>Generate Storyboard &amp; Prompt</span>
+                <span>
+                  {generateCleanHero
+                    ? 'Generate Hands-Free Thumbnail, Storyboard & Prompt'
+                    : 'Generate Storyboard & Prompt'}
+                </span>
               </>
             )}
           </Button>
         </form>
 
-        {/* Right Column: Generated Storyboard + Prompt + Downloads */}
+        {/* Right Column: Generated Hands-Free Thumbnail + Storyboard + Prompt + Downloads */}
         <div className="lg:col-span-7 space-y-4">
           {!result && !generateMutation.isPending && (
             <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/40 p-8 sm:p-12 text-center space-y-3">
@@ -638,12 +666,13 @@ export function AnimatePage() {
               </div>
               <div className="space-y-1 max-w-md mx-auto">
                 <h3 className="text-sm font-semibold text-zinc-100">
-                  Ready to Build Your Brand Shoot Storyboard
+                  Ready to Build Your Flow-Safe Storyboard Pack
                 </h3>
                 <p className="text-xs text-zinc-400 leading-relaxed">
-                  Pick your thumbnail reference(s), confirm your scene count (default 3) and duration
-                  (default 8s), then click <strong>Generate Storyboard &amp; Prompt</strong>. You&apos;ll get
-                  1-click downloads for the reference thumbnail, storyboard image, and Google Flow prompt.
+                  Select 1–3 product angle references (hands/people are automatically removed), pick
+                  scenes (default 3) and duration (default 8s), and click{' '}
+                  <strong>Generate</strong>. You&apos;ll get a clean hands-free 9:16 hero thumbnail,
+                  matching storyboard sheet, and Google Flow prompt ready to download.
                 </p>
               </div>
             </div>
@@ -654,10 +683,13 @@ export function AnimatePage() {
               <Loader2 className="w-8 h-8 animate-spin text-amber-400 mx-auto" />
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-zinc-100">
-                  Generating {sceneCount}-Scene Storyboard &amp; Flow Prompt...
+                  {generateCleanHero
+                    ? `Creating Hands-Free 9:16 Thumbnail & ${sceneCount}-Scene Storyboard...`
+                    : `Generating ${sceneCount}-Scene Storyboard & Flow Prompt...`}
                 </p>
                 <p className="text-xs text-zinc-400">
-                  Inspecting {selectedRefs.length} reference image{selectedRefs.length > 1 ? 's' : ''}, locking product details, and rendering your 2:3 agency storyboard sheet.
+                  Inspecting {selectedRefs.length} reference angle{selectedRefs.length > 1 ? 's' : ''},
+                  removing hands/people, and locking 1:1 product details across every panel.
                 </p>
               </div>
             </div>
@@ -682,25 +714,32 @@ export function AnimatePage() {
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {primaryRef && (
+                  {result.cleanHeroImageDataUrl ? (
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => {
-                        selectedRefs.forEach((r, i) => {
-                          setTimeout(() => downloadRef(r), i * 180);
-                        });
-                      }}
+                      onClick={() =>
+                        triggerDataUrlDownload(
+                          result.cleanHeroImageDataUrl!,
+                          `${slugBase}_clean_hero_9x16.jpg`
+                        )
+                      }
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>
-                        {selectedRefs.length > 1
-                          ? `Download ${selectedRefs.length} Ref Images`
-                          : 'Download Thumbnail'}
-                      </span>
+                      <span>Download Clean Thumbnail</span>
                     </Button>
-                  )}
+                  ) : primaryRef ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => downloadRef(primaryRef)}
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download Thumbnail</span>
+                    </Button>
+                  ) : null}
 
                   {result.storyboardImageDataUrl && (
                     <Button
@@ -736,40 +775,95 @@ export function AnimatePage() {
                 </div>
               </div>
 
-              {/* Generated Storyboard Sheet Preview */}
-              {result.storyboardImageDataUrl && (
-                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden">
-                  <div className="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-zinc-200">
-                      Brand Shoot Storyboard ({result.sceneCount} Scenes · {result.durationSec}s)
-                    </span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setZoomOpen(true)}
+              {/* Generated Visuals: Clean Hands-Free Hero + Storyboard Side by Side */}
+              {(result.cleanHeroImageDataUrl || result.storyboardImageDataUrl) && (
+                <div
+                  className={cn(
+                    'grid gap-4',
+                    result.cleanHeroImageDataUrl && result.storyboardImageDataUrl
+                      ? 'grid-cols-1 sm:grid-cols-12'
+                      : 'grid-cols-1'
+                  )}
+                >
+                  {result.cleanHeroImageDataUrl && (
+                    <div
+                      className={cn(
+                        'rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden flex flex-col',
+                        result.storyboardImageDataUrl ? 'sm:col-span-5' : ''
+                      )}
                     >
-                      <ZoomIn className="w-3.5 h-3.5" />
-                      <span>Full Preview</span>
-                    </Button>
-                  </div>
-                  <div className="p-3 bg-zinc-950/70 flex justify-center">
-                    <button
-                      type="button"
-                      onClick={() => setZoomOpen(true)}
-                      className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-md w-full focus:outline-none"
-                    >
-                      <img
-                        src={result.storyboardImageDataUrl}
-                        alt={`${result.productName} Storyboard`}
-                        className="w-full h-auto object-contain"
-                      />
-                      <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
-                        <ZoomIn className="w-3 h-3" />
-                        <span>Click to enlarge</span>
+                      <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-zinc-200 truncate">
+                          1. Clean Hands-Free Thumbnail (9:16)
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setZoomTarget('hero')}
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" />
+                        </Button>
                       </div>
-                    </button>
-                  </div>
+                      <div className="p-3 bg-zinc-950/70 flex-1 flex items-center justify-center">
+                        <button
+                          type="button"
+                          onClick={() => setZoomTarget('hero')}
+                          className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-[260px] w-full focus:outline-none"
+                        >
+                          <img
+                            src={result.cleanHeroImageDataUrl}
+                            alt={`${result.productName} Clean Hands-Free Hero`}
+                            className="w-full h-auto object-contain"
+                          />
+                          <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+                            <ZoomIn className="w-3 h-3" />
+                            <span>Zoom</span>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {result.storyboardImageDataUrl && (
+                    <div
+                      className={cn(
+                        'rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden flex flex-col',
+                        result.cleanHeroImageDataUrl ? 'sm:col-span-7' : ''
+                      )}
+                    >
+                      <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-zinc-200 truncate">
+                          2. Product Storyboard ({result.sceneCount} Scenes · {result.durationSec}s)
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setZoomTarget('storyboard')}
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                      <div className="p-3 bg-zinc-950/70 flex-1 flex items-center justify-center">
+                        <button
+                          type="button"
+                          onClick={() => setZoomTarget('storyboard')}
+                          className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-md w-full focus:outline-none"
+                        >
+                          <img
+                            src={result.storyboardImageDataUrl}
+                            alt={`${result.productName} Storyboard`}
+                            className="w-full h-auto object-contain"
+                          />
+                          <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+                            <ZoomIn className="w-3 h-3" />
+                            <span>Zoom</span>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -781,7 +875,9 @@ export function AnimatePage() {
                       Google Flow Prompt (Ingredients to Video · 9:16 · {result.durationSec}s)
                     </h3>
                     <p className="text-[11px] text-zinc-400">
-                      Attach your downloaded Storyboard + Primary Thumbnail in Flow, then paste this prompt.
+                      Attach <strong>ONLY 2 images</strong> in Flow:{' '}
+                      {result.cleanHeroImageDataUrl ? 'Clean Hands-Free Thumbnail' : 'Primary Thumbnail'} +{' '}
+                      Storyboard. Turn ON <strong>Return silent videos</strong> in Flow settings to avoid audio errors.
                     </p>
                   </div>
                   <Button
@@ -866,23 +962,54 @@ export function AnimatePage() {
         </div>
       </div>
 
-      {/* Fullscreen Storyboard Zoom Modal */}
-      <Dialog open={zoomOpen} onOpenChange={setZoomOpen}>
+      {/* Fullscreen Zoom Modal (Clean Hero or Storyboard) */}
+      <Dialog open={zoomTarget !== null} onOpenChange={(open) => !open && setZoomTarget(null)}>
         <DialogContent
-          title={`${result?.productTitle || activeProduct?.name || 'Brand Shoot'} Storyboard`}
-          subtitle={`${result?.sceneCount || sceneCount} scenes · ${result?.durationSec || durationSec}s · 9:16 Google Flow`}
+          title={
+            zoomTarget === 'hero'
+              ? `${result?.productTitle || activeProduct?.name || 'Product'} · Clean Hands-Free Thumbnail`
+              : `${result?.productTitle || activeProduct?.name || 'Product'} · Product Storyboard`
+          }
+          subtitle={
+            zoomTarget === 'hero'
+              ? '9:16 Hands-Free Product Lock for Google Flow'
+              : `${result?.sceneCount || sceneCount} scenes · ${result?.durationSec || durationSec}s · 9:16 Google Flow`
+          }
         >
           <div className="flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden p-2">
-            {result?.storyboardImageDataUrl && (
+            {zoomTarget === 'hero' && result?.cleanHeroImageDataUrl && (
+              <img
+                src={result.cleanHeroImageDataUrl}
+                alt="Generated Clean Hands-Free Thumbnail"
+                className="max-h-[75dvh] w-auto max-w-full rounded-lg object-contain"
+              />
+            )}
+            {zoomTarget === 'storyboard' && result?.storyboardImageDataUrl && (
               <img
                 src={result.storyboardImageDataUrl}
-                alt="Generated Brand Shoot Storyboard"
+                alt="Generated Product Storyboard"
                 className="max-h-[75dvh] w-auto max-w-full rounded-lg object-contain"
               />
             )}
           </div>
           <div className="px-3.5 py-2.5 border-t border-zinc-800 flex items-center justify-end gap-2 shrink-0 bg-zinc-950">
-            {result?.storyboardImageDataUrl && (
+            {zoomTarget === 'hero' && result?.cleanHeroImageDataUrl && (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() =>
+                  triggerDataUrlDownload(
+                    result.cleanHeroImageDataUrl!,
+                    `${slugBase}_clean_hero_9x16.jpg`
+                  )
+                }
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Clean Thumbnail JPG</span>
+              </Button>
+            )}
+            {zoomTarget === 'storyboard' && result?.storyboardImageDataUrl && (
               <Button
                 type="button"
                 variant="primary"

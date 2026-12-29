@@ -159,6 +159,7 @@ export interface StoryboardGenerateRequest {
   durationSec: number;
   setting: StoryboardSettingKey;
   notes?: string;
+  generateCleanHero?: boolean;
   references: StoryboardReferencePayload[];
 }
 
@@ -172,6 +173,8 @@ export interface StoryboardGenerateResponse {
   scenes: StoryboardSceneItem[];
   flowPrompt: string;
   storyboardPrompt: string;
+  cleanHeroImageDataUrl: string | null;
+  cleanHeroMimeType: string;
   storyboardImageDataUrl: string | null;
   storyboardMimeType: string;
   storyboardModel: string | null;
