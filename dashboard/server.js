@@ -1167,6 +1167,8 @@ function serializeStoryboardJob(data) {
     sceneCount: Number(data.sceneCount || 3),
     durationSec: Number(data.durationSec || 8),
     setting: data.setting || 'cozy_desk',
+    sceneId: data.sceneId || null,
+    sceneName: data.sceneName || null,
     generateCleanHero: data.generateCleanHero !== false,
     notes: data.notes || '',
     references,
@@ -1178,6 +1180,8 @@ function serializeStoryboardJob(data) {
     storyboardPrompt: data.storyboardPrompt || '',
     cleanHeroImageUrl: data.hasCleanHero ? `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/hero` : null,
     cleanHeroMimeType: data.cleanHeroMimeType || 'image/jpeg',
+    cleanSceneImageUrl: data.hasCleanScene ? `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/scene` : null,
+    cleanSceneMimeType: data.cleanSceneMimeType || 'image/jpeg',
     storyboardImageUrl: data.hasStoryboard ? `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/storyboard` : null,
     storyboardMimeType: data.storyboardMimeType || 'image/jpeg',
     storyboardModel: data.storyboardModel || null,
@@ -1188,6 +1192,257 @@ function serializeStoryboardJob(data) {
     generatedAt: data.generatedAt || null,
   };
 }
+
+function serializeSavedScene(data) {
+  if (!data) return null;
+  const sceneId = String(data.sceneId || '');
+  return {
+    sceneId,
+    name: data.name || 'Saved Scene',
+    summary: data.summary || '',
+    mimeType: data.mimeType || 'image/jpeg',
+    originalFilename: data.originalFilename || 'scene.jpg',
+    cleanImageUrl: `/api/storyboard/scenes/${encodeURIComponent(sceneId)}/image`,
+    warning: data.warning || null,
+    createdAt: data.createdAt || null,
+  };
+}
+
+// List reusable saved background scenes for the signed-in allowlisted user
+app.get('/api/storyboard/scenes', requireAllowedUser, async (req, res) => {
+  try {
+    const email = req.studioAuth.email;
+    const snap = await adminDb
+      .collection('saved_scenes')
+      .where('ownerEmail', '==', email)
+      .get();
+
+    const items = [];
+    for (const docSnap of snap.docs) {
+      const d = docSnap.data() || {};
+      items.push(serializeSavedScene({ ...d, sceneId: d.sceneId || docSnap.id }));
+    }
+    items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ scenes: items.slice(0, 30) });
+  } catch (err) {
+    console.error('List saved scenes error:', err);
+    return res.status(500).json({ error: 'Failed to load saved scenes.' });
+  }
+});
+
+// Upload a background scene image, generate & cache a clean 9:16 empty background scene once, and persist it
+app.post('/api/storyboard/scenes', requireAllowedUser, async (req, res) => {
+  try {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      return res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server yet.',
+      });
+    }
+
+    const ownerEmail = req.studioAuth.email;
+    const mimeType = String(req.body?.mimeType || 'image/jpeg').toLowerCase();
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) {
+      return res.status(400).json({ error: `Unsupported scene image type: ${mimeType}` });
+    }
+    const b64 = String(req.body?.base64 || '')
+      .replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')
+      .trim();
+    if (!b64 || b64.length > 8 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Scene image is empty or too large (max ~5 MB).' });
+    }
+
+    const originalFilename = String(req.body?.filename || 'scene.jpg').trim().slice(0, 140) || 'scene.jpg';
+    const rawName = String(req.body?.name || '').trim().slice(0, 80);
+
+    // Step A: Inspect scene briefly to produce a clean short name & accurate surface/lighting summary
+    let detectedName = rawName || originalFilename.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Custom Scene';
+    let sceneSummary = 'Cohesive commercial background scene matching the uploaded reference lighting and surface.';
+    try {
+      const descResp = await callGeminiGenerateContent(
+        apiKey,
+        'gemini-2.5-flash',
+        {
+          contents: [
+            {
+              parts: [
+                { inlineData: { mimeType, data: b64 } },
+                {
+                  text: 'Inspect this background/scene image for commercial product photography. Return STRICT JSON: {"name":"Short 2-4 word scene title (e.g. Warm Wood Desk, Sunlit Marble Counter)","summary":"1 concise sentence describing the exact foreground resting surface, background elements, ambient lighting direction, and color palette (ignoring any temporary foreground clutter or central object)"}',
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.2,
+          },
+        },
+        30_000
+      );
+      const rawText = (descResp?.candidates?.[0]?.content?.parts || [])
+        .map((p) => p.text || '')
+        .join('')
+        .trim();
+      const parsed = JSON.parse(rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim());
+      if (!rawName && parsed?.name) {
+        detectedName = String(parsed.name).trim().slice(0, 80);
+      }
+      if (parsed?.summary) {
+        sceneSummary = String(parsed.summary).trim().slice(0, 260);
+      }
+    } catch (err) {
+      console.warn('Scene summary extraction failed (continuing):', err.message);
+    }
+
+    // Step B: Generate the clean, empty 9:16 background scene ONCE and cache it for reuse
+    const cleanScenePrompt = `Photorealistic 9:16 vertical empty background scene photograph recreating the exact foreground surface, materials, furniture, color palette, ambient lighting direction, and cozy background aesthetic of the attached reference photo (${sceneSummary}), with a clean, completely EMPTY central foreground resting spot ready for placing a product later. STRICT REQUIREMENTS: Remove any central foreground product, distracting clutter, hands, people, logos, or text overlays. Keep the exact lighting mood, surface grain/texture, realistic depth of field (creamy f/1.4 background bokeh), level horizon, and ultra-clean commercial studio photography quality. Zero products in the foreground, zero text, zero watermarks.`;
+
+    const imageModels = ['gemini-nano-banana-3', 'gemini-3.1-flash-lite-image', 'gemini-2.5-flash-image'];
+    let cleanBase64 = null;
+    let cleanMimeType = mimeType;
+    let warning = null;
+
+    for (const imModel of imageModels) {
+      try {
+        const resp = await callGeminiGenerateContent(
+          apiKey,
+          imModel,
+          {
+            contents: [
+              {
+                parts: [
+                  { inlineData: { mimeType, data: b64 } },
+                  { text: cleanScenePrompt },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseModalities: ['IMAGE', 'TEXT'],
+              imageConfig: { aspectRatio: '9:16' },
+            },
+          },
+          75_000
+        );
+        const parts = resp?.candidates?.[0]?.content?.parts || [];
+        const imgPart = parts.find((p) => p.inlineData && p.inlineData.data);
+        if (imgPart) {
+          cleanMimeType = imgPart.inlineData.mimeType || 'image/jpeg';
+          cleanBase64 = imgPart.inlineData.data;
+          break;
+        }
+      } catch (err) {
+        console.warn(`Clean scene generation failed on ${imModel}:`, err.message);
+        warning = err.message || 'Clean scene generation failed.';
+      }
+    }
+
+    if (!cleanBase64) {
+      // Graceful fallback: store uploaded image so user is never blocked
+      cleanBase64 = b64;
+      cleanMimeType = mimeType;
+      warning = `Saved your uploaded scene directly (clean 9:16 regeneration unavailable: ${warning || 'model error'}).`;
+    } else {
+      warning = null;
+    }
+
+    const sceneId = `sc_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const createdAt = new Date().toISOString();
+    const sceneRef = adminDb.collection('saved_scenes').doc(sceneId);
+    const cleanChunks = await saveStoryboardAsset(sceneRef, 'clean', cleanMimeType, cleanBase64);
+
+    const docData = {
+      sceneId,
+      ownerEmail,
+      name: detectedName,
+      summary: sceneSummary,
+      originalFilename,
+      mimeType: cleanMimeType,
+      cleanChunks,
+      warning,
+      createdAt,
+    };
+    await sceneRef.set(docData);
+
+    return res.json(serializeSavedScene(docData));
+  } catch (err) {
+    console.error('Create saved scene error:', err);
+    return res.status(err.status || 500).json({ error: err.message || 'Failed to save scene.' });
+  }
+});
+
+// Serve a cached Clean 9:16 Scene image from the reusable saved_scenes library
+app.get('/api/storyboard/scenes/:sceneId/image', requireAllowedUser, async (req, res) => {
+  try {
+    const sceneId = String(req.params.sceneId || '').trim();
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(sceneId)) {
+      return res.status(400).json({ error: 'Invalid scene ID.' });
+    }
+    const sceneRef = adminDb.collection('saved_scenes').doc(sceneId);
+    const snap = await sceneRef.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Saved scene not found.' });
+    }
+    const data = snap.data() || {};
+    if (data.ownerEmail !== req.studioAuth.email) {
+      return res.status(403).json({ error: 'Access denied.' });
+    }
+    const asset = await loadStoryboardAsset(sceneRef, 'clean', data.cleanChunks || 1);
+    if (!asset) {
+      return res.status(404).json({ error: 'Scene image data not found.' });
+    }
+    const ext = asset.mimeType === 'image/png' ? 'png' : asset.mimeType === 'image/webp' ? 'webp' : 'jpg';
+    const safeBase = String(data.name || 'scene')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'scene';
+    res.setHeader('Content-Type', asset.mimeType);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    if (req.query.download === '1' || req.query.download === 'true') {
+      res.setHeader('Content-Disposition', `attachment; filename="${safeBase}_clean_scene_9x16.${ext}"`);
+    }
+    return res.send(asset.buffer);
+  } catch (err) {
+    console.error('Load saved scene image error:', err);
+    return res.status(500).json({ error: 'Could not load scene image.' });
+  }
+});
+
+// Delete a reusable saved scene & its chunked image assets
+app.delete('/api/storyboard/scenes/:sceneId', requireAllowedUser, async (req, res) => {
+  try {
+    const sceneId = String(req.params.sceneId || '').trim();
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(sceneId)) {
+      return res.status(400).json({ error: 'Invalid scene ID.' });
+    }
+    const sceneRef = adminDb.collection('saved_scenes').doc(sceneId);
+    const snap = await sceneRef.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Saved scene not found.' });
+    }
+    const data = snap.data() || {};
+    if (data.ownerEmail !== req.studioAuth.email) {
+      return res.status(403).json({ error: 'Access denied.' });
+    }
+    const assetsSnap = await sceneRef.collection('assets').get();
+    const assetDocs = assetsSnap.docs;
+    const BATCH_LIMIT = 400;
+    for (let i = 0; i < assetDocs.length; i += BATCH_LIMIT) {
+      const slice = assetDocs.slice(i, i + BATCH_LIMIT);
+      const batch = adminDb.batch();
+      for (const d of slice) {
+        batch.delete(d.ref);
+      }
+      await batch.commit();
+    }
+    await sceneRef.delete();
+    return res.json({ ok: true, deletedId: sceneId });
+  } catch (err) {
+    console.error('Delete saved scene error:', err);
+    return res.status(500).json({ error: 'Failed to delete saved scene.' });
+  }
+});
 
 // List saved & in-progress storyboard jobs for the signed-in allowlisted user
 app.get('/api/storyboard/jobs', requireAllowedUser, async (req, res) => {
@@ -1214,12 +1469,12 @@ app.get('/api/storyboard/jobs', requireAllowedUser, async (req, res) => {
   }
 });
 
-// Serve saved clean hero, storyboard, or retained reference image (ref_0..ref_2) with optional ?download=1 header
+// Serve saved clean hero, clean scene, storyboard, or retained reference image (ref_0..ref_2) with optional ?download=1 header
 app.get('/api/storyboard/jobs/:jobId/image/:kind', requireAllowedUser, async (req, res) => {
   try {
     const jobId = String(req.params.jobId || '').trim();
     const kind = String(req.params.kind || '').trim();
-    if (!/^[A-Za-z0-9_-]{6,64}$/.test(jobId) || !/^(hero|storyboard|ref_[0-2])$/.test(kind)) {
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(jobId) || !/^(hero|scene|storyboard|ref_[0-2])$/.test(kind)) {
       return res.status(400).json({ error: 'Invalid storyboard image path.' });
     }
     const jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
@@ -1244,6 +1499,11 @@ app.get('/api/storyboard/jobs/:jobId/image/:kind', requireAllowedUser, async (re
       }
       chunkCount = refMeta.chunks || 1;
       refFilename = refMeta.filename || null;
+    } else if (kind === 'scene') {
+      if (!data.hasCleanScene) {
+        return res.status(404).json({ error: 'Background scene image not available for this project.' });
+      }
+      chunkCount = data.cleanSceneChunks || 1;
     } else {
       const hasAsset = kind === 'hero' ? data.hasCleanHero : data.hasStoryboard;
       chunkCount = kind === 'hero' ? data.cleanHeroChunks : data.storyboardChunks;
@@ -1273,6 +1533,8 @@ app.get('/api/storyboard/jobs/:jobId/image/:kind', requireAllowedUser, async (re
       downloadName = cleanRefName || `${safeBase}_${kind}.${ext}`;
     } else if (kind === 'hero') {
       downloadName = `${safeBase}_clean_hero_9x16.${ext}`;
+    } else if (kind === 'scene') {
+      downloadName = `${safeBase}_clean_scene_9x16.${ext}`;
     } else {
       downloadName = `${safeBase}_storyboard_${data.sceneCount || 3}scenes_${data.durationSec || 8}s.${ext}`;
     }
@@ -1350,6 +1612,7 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
     const sceneCount = Number(req.body?.sceneCount ?? 3);
     const durationSec = Number(req.body?.durationSec ?? 8);
     const settingKey = String(req.body?.setting || 'cozy_desk');
+    const requestedSceneId = String(req.body?.sceneId || '').trim();
     const customNotes = String(req.body?.notes || '').trim().slice(0, 400);
     const generateCleanHero = req.body?.generateCleanHero !== false;
 
@@ -1361,10 +1624,41 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
     }
 
     const refs = await loadReferenceImages(req.body?.references, ownerEmail);
-    const windows = buildEvenSceneWindows(sceneCount, durationSec);
-    const settingInstruction = SETTING_PRESETS[settingKey] || SETTING_PRESETS.match_thumbnail;
 
-    // Persist project + uploaded/attached reference images immediately in Firestore
+    // Optional reusable Clean 9:16 Background Scene from saved_scenes
+    let loadedScene = null;
+    if (requestedSceneId) {
+      if (!/^[A-Za-z0-9_-]{6,64}$/.test(requestedSceneId)) {
+        return res.status(400).json({ error: 'Invalid scene ID.' });
+      }
+      const sceneRef = adminDb.collection('saved_scenes').doc(requestedSceneId);
+      const sceneSnap = await sceneRef.get();
+      if (!sceneSnap.exists) {
+        return res.status(404).json({ error: 'Selected background scene was not found.' });
+      }
+      const sceneData = sceneSnap.data() || {};
+      if (sceneData.ownerEmail !== ownerEmail) {
+        return res.status(403).json({ error: 'Access denied to selected scene.' });
+      }
+      const sceneAsset = await loadStoryboardAsset(sceneRef, 'clean', sceneData.cleanChunks || 1);
+      if (!sceneAsset) {
+        return res.status(404).json({ error: 'Selected scene image data is missing.' });
+      }
+      loadedScene = {
+        sceneId: requestedSceneId,
+        name: sceneData.name || 'Saved Scene',
+        summary: sceneData.summary || '',
+        mimeType: sceneAsset.mimeType || sceneData.mimeType || 'image/jpeg',
+        base64: sceneAsset.buffer.toString('base64'),
+      };
+    }
+
+    const windows = buildEvenSceneWindows(sceneCount, durationSec);
+    const settingInstruction = loadedScene
+      ? `STRICTLY match the attached Clean Background Scene image ("${loadedScene.name}"${loadedScene.summary ? `: ${loadedScene.summary}` : ''}) 1:1 — exact resting surface, furniture/backdrop elements, ambient lighting direction, color temperature, and creamy shallow depth of field.`
+      : SETTING_PRESETS[settingKey] || SETTING_PRESETS.match_thumbnail;
+
+    // Persist project + uploaded/attached reference images (+ snapshot of Clean 9:16 Scene if selected) immediately in Firestore
     const jobId = `sb_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const createdAt = new Date().toISOString();
     jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
@@ -1383,6 +1677,15 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
       });
     }
 
+    let cleanSceneChunks = 0;
+    let cleanScenePart = null;
+    if (loadedScene) {
+      cleanSceneChunks = await saveStoryboardAsset(jobRef, 'scene', loadedScene.mimeType, loadedScene.base64);
+      cleanScenePart = {
+        inlineData: { mimeType: loadedScene.mimeType, data: loadedScene.base64 },
+      };
+    }
+
     await jobRef.set({
       jobId,
       ownerEmail,
@@ -1392,6 +1695,8 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
       sceneCount,
       durationSec,
       setting: settingKey,
+      sceneId: loadedScene ? loadedScene.sceneId : null,
+      sceneName: loadedScene ? loadedScene.name : null,
       generateCleanHero,
       notes: customNotes,
       references: savedReferencesMeta,
@@ -1399,6 +1704,9 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
       step: 'planning',
       stepMessage: `Step 1/${generateCleanHero ? 3 : 2}: Planning ${sceneCount} scenes & Flow prompt...`,
       hasCleanHero: false,
+      hasCleanScene: Boolean(loadedScene),
+      cleanSceneMimeType: loadedScene ? loadedScene.mimeType : 'image/jpeg',
+      cleanSceneChunks,
       hasStoryboard: false,
       scenes: [],
       flowPrompt: '',
@@ -1417,23 +1725,26 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
     const plannerProductContext = rawProductName
       ? `for "${rawProductName}"`
       : 'and identify the exact product shown';
+    const plannerAttachmentLead = cleanScenePart
+      ? `Inspect the first ${refs.length} attached product reference image(s) ${plannerProductContext} AND the FINAL attached image, which is the exact Clean 9:16 Background Scene ("${loadedScene.name}") where the product MUST be placed.`
+      : `Inspect the attached ${refs.length} product reference image(s) ${plannerProductContext} carefully.`;
     const plannerInstruction = `You are an elite commercial product video director creating a Product Storyboard and Google Flow (Ingredients to Video) animation prompt.
-Inspect the attached ${refs.length} product reference image(s) ${plannerProductContext} carefully.
+${plannerAttachmentLead}
 
 STRICT RULES (NEVER VIOLATE):
 1. EXACT SCENE COUNT: Design EXACTLY ${sceneCount} distinct, visually non-repetitive scenes fitting a ${durationSec}-second 9:16 vertical commercial video with these exact timestamps:
 ${windows.map((w) => `   - Scene ${w.number}: ${w.labelRange} (Flow timestamp [${w.flowRange}])`).join('\n')}
 2. HANDS-FREE HERO THUMBNAIL vs. WORN/IN-USE STORYBOARD SCENES:
-   - The standalone "cleanHeroPrompt" (final 9:16 hero thumbnail) MUST ALWAYS be 100% hands-free and people-free: completely remove all hands, arms, skin, clothing, and people, placing the exact product standing or resting cleanly on the desk/table/counter surface by itself (if it is a soft bag, stand it upright neatly structured on the surface with its strap draped naturally beside it).
-   - For the storyboard "scenes" and Flow prompt: inspect whether the attached reference image(s) show the product being WORN or ACTIVELY USED (e.g., worn crossbody/shoulder, worn on a person, held/opened/poured/demonstrated by hands).
-     * IF the reference image(s) show the product being worn or used: DO consider including 1–2 natural worn or in-use lifestyle scene(s) in the storyboard (for example: combining clean product-on-surface hero/detail shots with a worn or in-use shot that showcases real-world scale, fit, or function). Keep any worn/in-use scene tasteful and Flow-safe with faceless / neck-down framing (no identifiable human faces) and clean neutral styling.
-     * IF the reference image(s) are strictly product-only (no wearing/using shown): keep ALL storyboard scenes clean, hands-free product-only shots on the surface — do not invent people or hands.
+   - The standalone "cleanHeroPrompt" (final 9:16 hero thumbnail) MUST ALWAYS be 100% hands-free and people-free: completely remove all hands, arms, skin, clothing, and people, placing the exact product standing or resting cleanly on the foreground surface${cleanScenePart ? ' of the attached Clean Background Scene' : ' by itself'} (if it is a soft bag, stand it upright neatly structured on the surface with its strap draped naturally beside it).
+   - For the storyboard "scenes" and Flow prompt: inspect whether the attached product reference image(s) show the product being WORN or ACTIVELY USED (e.g., worn crossbody/shoulder, worn on a person, held/opened/poured/demonstrated by hands).
+     * IF the product reference image(s) show the product being worn or used: DO consider including 1–2 natural worn or in-use lifestyle scene(s) in the storyboard (for example: combining clean product-on-surface hero/detail shots with a worn or in-use shot that showcases real-world scale, fit, or function). Keep any worn/in-use scene tasteful and Flow-safe with faceless / neck-down framing (no identifiable human faces) and clean neutral styling.
+     * IF the product reference image(s) are strictly product-only (no wearing/using shown): keep ALL storyboard scenes clean, hands-free product-only shots on the surface — do not invent people or hands.
 3. ZERO INVENTION — STRICT VISIBLE-STATE FIDELITY (CRITICAL FOR GOOGLE FLOW):
-   - NEVER invent unseen product states, disassembled views, hidden interiors, pouring/spraying actions, liquids, ice, food, accessories, or secondary props that are NOT visibly present in the attached reference image(s) AND NOT explicitly requested in USER DIRECTION below.
-   - For example: if the reference image(s) only show a closed container/lid/zipper/case, keep it CLOSED in every scene — do NOT invent an open-lid water pour, unzipped interior, unscrewed cap, or detached parts. Build all scene variety purely through camera framing, angles, macro texture/hardware close-ups, lighting depth, and (only if shown in the reference images) worn/held lifestyle views!
+   - NEVER invent unseen product states, disassembled views, hidden interiors, pouring/spraying actions, liquids, ice, food, accessories, or secondary props that are NOT visibly present in the attached product reference image(s) AND NOT explicitly requested in USER DIRECTION below.
+   - For example: if the product reference image(s) only show a closed container/lid/zipper/case, keep it CLOSED in every scene — do NOT invent an open-lid water pour, unzipped interior, unscrewed cap, or detached parts. Build all scene variety purely through camera framing, angles, macro texture/hardware close-ups, lighting depth, and (only if shown in the reference images) worn/held lifestyle views!
    - ONLY include an opened, disassembled, pouring, or prop-interaction scene if an attached reference image actually shows that exact state OR if USER DIRECTION explicitly asks for it. When an open/detached state IS explicitly shown or requested, lock the exact exposed edge/material verbatim (with ZERO invented clear plastic rims, extra rings, or fake caps) and keep any required secondary prop plain and completely unbranded.
 4. 1:1 PRODUCT FIDELITY & STRICT LOGO / BLANK-SURFACE LOCK (ANY PRODUCT):
-   - Describe the EXACT real product visible in the reference image(s) — exact colors, material texture, stitching, seams, hardware, clasps, straps, lids, lenses, or buttons. NEVER invent fake accessories or features not visible in the references.
+   - Describe the EXACT real product visible in the product reference image(s) — exact colors, material texture, stitching, seams, hardware, clasps, straps, lids, lenses, or buttons. NEVER invent fake accessories or features not visible in the references.
    - Inspect branding carefully and write a strict "logoPlacementLock":
      * If the product has a visible brand logo/mark: specify the EXACT count (usually ONLY ONE), exact spelling/casing, and exact location on the product, AND explicitly state that ALL other surfaces of the product remain 100% smooth, plain, and blank with ZERO duplicate, embossed, debossed, stamped, or secondary logos anywhere else.
      * If the product has NO visible brand logo: explicitly state that the product is 100% unbranded and every surface stays completely plain and blank with ZERO invented logos, brand names, or text.
@@ -1473,6 +1784,10 @@ Return STRICT JSON matching this exact schema:
   ]
 }`;
 
+    const plannerParts = cleanScenePart
+      ? [...refImageParts, cleanScenePart, { text: plannerInstruction }]
+      : [...refImageParts, { text: plannerInstruction }];
+
     const plannerModels = ['gemini-2.5-flash', 'gemini-3.5-flash'];
     let plan = null;
     let plannerErr = null;
@@ -1482,7 +1797,7 @@ Return STRICT JSON matching this exact schema:
           apiKey,
           pm,
           {
-            contents: [{ parts: [...refImageParts, { text: plannerInstruction }] }],
+            contents: [{ parts: plannerParts }],
             generationConfig: {
               responseMimeType: 'application/json',
               temperature: 0.4,
@@ -1547,22 +1862,25 @@ Return STRICT JSON matching this exact schema:
       plan.hardwareStructureLock ||
         'Preserve the exact product silhouette, attachments, and hardware 1:1 from the hero reference with ZERO morphed, duplicated, or invented parts.'
     ).trim();
-    const settingSummary = String(plan.settingSummary || settingInstruction).trim();
+    const settingSummary = String(plan.settingSummary || loadedScene?.summary || settingInstruction).trim();
 
     const sequenceChain = normalizedScenes.map((s) => s.number).join(' -> ');
     const flowLines = normalizedScenes.map((s, idx) => {
       const prefix = idx === 0 ? `Scene ${s.number}:` : `CLEAN HARD CUT to Scene ${s.number}:`;
       return `- [${s.flowRange}] ${prefix} ${s.flowScenePrompt}`;
     });
+    const flowEnvironmentClause = cleanScenePart
+      ? `Keep the exact product from the attached Product Hero Thumbnail (${productIdentity}) and the exact background environment, surface, and lighting from the attached Clean Background Scene (${settingSummary}) 100% consistent across every shot.`
+      : `Keep the exact product (${productIdentity}) and cohesive visual aesthetic (${settingSummary}) 100% consistent across every shot.`;
     const flowPrompt = [
-      `Produce a continuous full-screen 9:16 commercial product video containing ONLY the exact ${sceneCount} scene${sceneCount === 1 ? '' : 's'} shown in the attached Product Storyboard in strict chronological order (${sequenceChain}). Render every shot edge-to-edge full-screen with no storyboard borders, no grid lines, no on-screen text, no extra scenes, and no whip or mirror transitions. Filmed on a heavy professional 3-axis motorized gimbal with calm, slow, constant-speed motion, locked level horizon, zero camera shake, and zero zoom pumping. Keep the exact product (${productIdentity}) and cohesive visual aesthetic (${settingSummary}) 100% consistent across every shot.`,
+      `Produce a continuous full-screen 9:16 commercial product video containing ONLY the exact ${sceneCount} scene${sceneCount === 1 ? '' : 's'} shown in the attached Product Storyboard in strict chronological order (${sequenceChain}). Render every shot edge-to-edge full-screen with no storyboard borders, no grid lines, no on-screen text, no extra scenes, and no whip or mirror transitions. Filmed on a heavy professional 3-axis motorized gimbal with calm, slow, constant-speed motion, locked level horizon, zero camera shake, and zero zoom pumping. ${flowEnvironmentClause}`,
       `Strict branding, hardware & state lock: ONLY ONE instance of the product exists in any shot — never clone or duplicate the product, never invent extra caps, rims, liquids, props, or unshown product states, and keep any explicitly shown secondary prop plain and completely unbranded. ${logoPlacementLock} ${hardwareStructureLock}`,
       ...flowLines,
     ].join('\n');
 
     const imageModels = ['gemini-nano-banana-3', 'gemini-3.1-flash-lite-image', 'gemini-2.5-flash-image'];
 
-    // Step 2 (Optional, Default ON): Generate Clean Hands-Free 9:16 Hero Thumbnail on Desk/Surface
+    // Step 2 (Optional, Default ON): Generate Clean Hands-Free 9:16 Hero Thumbnail placed into the Scene
     let cleanHeroBase64 = null;
     let cleanHeroMimeType = 'image/jpeg';
     let cleanHeroPart = null;
@@ -1572,7 +1890,9 @@ Return STRICT JSON matching this exact schema:
     if (generateCleanHero) {
       await jobRef.update({
         step: 'generating_hero',
-        stepMessage: 'Step 2/3: Creating 100% hands-free 9:16 desk thumbnail...',
+        stepMessage: cleanScenePart
+          ? 'Step 2/3: Placing clean 9:16 product thumbnail into your scene...'
+          : 'Step 2/3: Creating 100% hands-free 9:16 desk thumbnail...',
         productName: resolvedProductName,
         productTitle,
         scenes: normalizedScenes,
@@ -1580,7 +1900,13 @@ Return STRICT JSON matching this exact schema:
         updatedAt: new Date().toISOString(),
       });
 
-      const cleanHeroPrompt = `Photorealistic 9:16 vertical product hero photograph of the EXACT product from the attached reference image(s) (${productIdentity}) standing/resting neatly upright and centered on the surface in this cohesive setting: ${settingSummary}. ${String(plan.cleanHeroPrompt || '')} STRICT REQUIREMENTS: Completely remove any hands, fingers, arms, tattoos, clothing, or people seen in the reference images — this MUST be a 100% hands-free, people-free studio product photograph. Preserve the exact product 1:1 with zero invented parts. ${logoPlacementLock} ${hardwareStructureLock} Comfortable breathing space on both left and right sides so it does not crowd the frame, realistic soft grounded contact shadow on the surface, creamy f/1.4 shallow depth of field, clean clutter-free background, no text overlays, no watermarks.`;
+      const cleanHeroPrompt = cleanScenePart
+        ? `Photorealistic 9:16 vertical product hero photograph placing the EXACT product from the first ${refs.length} product reference image(s) (${productIdentity}) standing/resting neatly upright and centered on the empty foreground surface of the FINAL attached Clean Background Scene image (${settingSummary}). ${String(plan.cleanHeroPrompt || '')} STRICT REQUIREMENTS: Match the FINAL attached Clean Background Scene 1:1 (exact desk/table surface, background items, ambient lighting direction, color temperature, and shallow depth of field). Completely remove any hands, fingers, arms, tattoos, clothing, or people seen in the product references — this MUST be a 100% hands-free, people-free studio product photograph. Preserve the exact product 1:1 with zero invented parts. ${logoPlacementLock} ${hardwareStructureLock} Realistic soft grounded contact shadow matching the scene's lighting, comfortable breathing space on both left and right sides, no text overlays, no watermarks.`
+        : `Photorealistic 9:16 vertical product hero photograph of the EXACT product from the attached reference image(s) (${productIdentity}) standing/resting neatly upright and centered on the surface in this cohesive setting: ${settingSummary}. ${String(plan.cleanHeroPrompt || '')} STRICT REQUIREMENTS: Completely remove any hands, fingers, arms, tattoos, clothing, or people seen in the reference images — this MUST be a 100% hands-free, people-free studio product photograph. Preserve the exact product 1:1 with zero invented parts. ${logoPlacementLock} ${hardwareStructureLock} Comfortable breathing space on both left and right sides so it does not crowd the frame, realistic soft grounded contact shadow on the surface, creamy f/1.4 shallow depth of field, clean clutter-free background, no text overlays, no watermarks.`;
+
+      const heroInputParts = cleanScenePart
+        ? [...refImageParts, cleanScenePart, { text: cleanHeroPrompt }]
+        : [...refImageParts, { text: cleanHeroPrompt }];
 
       for (const imModel of imageModels) {
         try {
@@ -1588,7 +1914,7 @@ Return STRICT JSON matching this exact schema:
             apiKey,
             imModel,
             {
-              contents: [{ parts: [...refImageParts, { text: cleanHeroPrompt }] }],
+              contents: [{ parts: heroInputParts }],
               generationConfig: {
                 responseModalities: ['IMAGE', 'TEXT'],
                 imageConfig: { aspectRatio: '9:16' },
@@ -1616,7 +1942,7 @@ Return STRICT JSON matching this exact schema:
       }
     }
 
-    // Step 3: Generate the 2:3 Product Storyboard Sheet anchored to Clean Hero (+ original references for any worn/in-use panels)
+    // Step 3: Generate the 2:3 Product Storyboard Sheet anchored to Clean Hero + Clean Background Scene + Product Refs
     await jobRef.update({
       step: 'generating_storyboard',
       stepMessage: `Step ${generateCleanHero ? '3/3' : '2/2'}: Rendering ${sceneCount}-scene Product Storyboard...`,
@@ -1645,13 +1971,22 @@ Return STRICT JSON matching this exact schema:
       ? 'photorealistic commercial product & faceless lifestyle photography inside every panel'
       : '100% hands-free photorealistic product photography inside every panel';
 
-    const storyboardPrompt = `A sleek, ultra-clean commercial production sheet titled at the top in crisp refined typography: 'PRODUCT STORYBOARD' with subtitle '${productTitle}' on the left and '${sceneCount} ${sceneCount === 1 ? 'SCENE' : 'SCENES'} | 9:16 RATIO | ${durationSec} SECONDS' on the right, on a clean dark charcoal-black matte background. Arrange ${describeGridLayout(sceneCount)}. Every panel features ONLY ONE instance of the EXACT product from the attached reference image(s) (${productIdentity}) with strict 1:1 fidelity (${humanRuleForBoard}) in a cohesive visual environment (${settingSummary})${cleanHeroPart ? ' matching the first attached clean hands-free hero image 1:1 for product accuracy' : ''}. ${logoPlacementLock} ${hardwareStructureLock} Any secondary prop or pouring source must be plain and completely unbranded:
+    const anchorNote = [
+      cleanHeroPart ? 'matching the attached clean hands-free product hero image 1:1 for product accuracy' : '',
+      cleanScenePart ? 'and strictly matching the attached Clean Background Scene image 1:1 for surface, backdrop, and lighting' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const storyboardPrompt = `A sleek, ultra-clean commercial production sheet titled at the top in crisp refined typography: 'PRODUCT STORYBOARD' with subtitle '${productTitle}' on the left and '${sceneCount} ${sceneCount === 1 ? 'SCENE' : 'SCENES'} | 9:16 RATIO | ${durationSec} SECONDS' on the right, on a clean dark charcoal-black matte background. Arrange ${describeGridLayout(sceneCount)}. Every panel features ONLY ONE instance of the EXACT product from the attached reference image(s) (${productIdentity}) with strict 1:1 fidelity (${humanRuleForBoard}) in the exact cohesive environment (${settingSummary})${anchorNote ? `, ${anchorNote}` : ''}. ${logoPlacementLock} ${hardwareStructureLock} Any secondary prop or pouring source must be plain and completely unbranded:
 ${panelSpecs}
 Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${sceneCount === 1 ? '' : 's'} total, ${closingBoardStyle}, comfortable breathing room around the product, legible clean minimalist English typography, zero typos, zero extra panels, zero watermarks.`;
 
-    const storyboardRefParts = cleanHeroPart
-      ? [cleanHeroPart, ...refImageParts]
-      : refImageParts;
+    const storyboardRefParts = [
+      ...(cleanHeroPart ? [cleanHeroPart] : []),
+      ...(cleanScenePart ? [cleanScenePart] : []),
+      ...refImageParts,
+    ];
 
     let storyboardBase64 = null;
     let storyboardMimeType = 'image/jpeg';
@@ -1711,6 +2046,8 @@ Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${scene
       sceneCount,
       durationSec,
       setting: settingKey,
+      sceneId: loadedScene ? loadedScene.sceneId : null,
+      sceneName: loadedScene ? loadedScene.name : null,
       generateCleanHero,
       notes: customNotes,
       references: savedReferencesMeta,
@@ -1723,6 +2060,9 @@ Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${scene
       hasCleanHero: Boolean(cleanHeroBase64),
       cleanHeroMimeType,
       cleanHeroChunks,
+      hasCleanScene: Boolean(loadedScene),
+      cleanSceneMimeType: loadedScene ? loadedScene.mimeType : 'image/jpeg',
+      cleanSceneChunks,
       hasStoryboard: Boolean(storyboardBase64),
       storyboardMimeType,
       storyboardChunks,

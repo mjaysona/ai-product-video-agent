@@ -169,12 +169,24 @@ export interface StoryboardSceneItem {
   flowScenePrompt: string;
 }
 
+export interface SavedSceneItem {
+  sceneId: string;
+  name: string;
+  summary: string;
+  mimeType: string;
+  originalFilename: string;
+  cleanImageUrl: string;
+  warning: string | null;
+  createdAt: string | null;
+}
+
 export interface StoryboardGenerateRequest {
   productSlug?: string;
   productName?: string;
   sceneCount: number;
   durationSec: number;
   setting: StoryboardSettingKey;
+  sceneId?: string | null;
   notes?: string;
   generateCleanHero?: boolean;
   references: StoryboardReferencePayload[];
@@ -189,6 +201,8 @@ export interface StoryboardJob {
   sceneCount: number;
   durationSec: number;
   setting: StoryboardSettingKey;
+  sceneId?: string | null;
+  sceneName?: string | null;
   generateCleanHero: boolean;
   notes?: string;
   references?: SavedStoryboardReference[];
@@ -200,6 +214,8 @@ export interface StoryboardJob {
   storyboardPrompt: string;
   cleanHeroImageUrl: string | null;
   cleanHeroMimeType: string;
+  cleanSceneImageUrl?: string | null;
+  cleanSceneMimeType?: string;
   storyboardImageUrl: string | null;
   storyboardMimeType: string;
   storyboardModel: string | null;

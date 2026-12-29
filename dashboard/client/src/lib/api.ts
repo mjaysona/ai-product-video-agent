@@ -3,6 +3,7 @@ import type {
   CatalogPreviewResponse,
   EditorPlanConfig,
   FirebaseAppletConfig,
+  SavedSceneItem,
   StoryboardGenerateRequest,
   StoryboardGenerateResponse,
   TikTokStatusPayload,
@@ -266,6 +267,73 @@ export function useDeleteStoryboardJobMutation(getIdToken: () => Promise<string 
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['storyboard-jobs'] });
+    },
+  });
+}
+
+export function useSavedScenesQuery(enabled = true) {
+  return useQuery<{ scenes: SavedSceneItem[] }>({
+    queryKey: ['storyboard-scenes'],
+    queryFn: async () => {
+      const resp = await fetch('/api/storyboard/scenes', { credentials: 'same-origin' });
+      if (!resp.ok) throw new Error('Failed to load saved scenes.');
+      return resp.json();
+    },
+    enabled,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useCreateSavedSceneMutation(getIdToken: () => Promise<string | null>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      base64: string;
+      mimeType: string;
+      filename: string;
+      name?: string;
+    }): Promise<SavedSceneItem> => {
+      const token = await getIdToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const resp = await fetch('/api/storyboard/scenes', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify(input),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || `Failed to save scene (HTTP ${resp.status}).`);
+      }
+      return data as SavedSceneItem;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['storyboard-scenes'] });
+    },
+  });
+}
+
+export function useDeleteSavedSceneMutation(getIdToken: () => Promise<string | null>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (sceneId: string) => {
+      const token = await getIdToken();
+      const headers: Record<string, string> = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const resp = await fetch(`/api/storyboard/scenes/${encodeURIComponent(sceneId)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || 'Failed to delete saved scene.');
+      }
+      return data as { ok: boolean; deletedId: string };
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['storyboard-scenes'] });
     },
   });
 }

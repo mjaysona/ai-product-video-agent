@@ -10,6 +10,7 @@ import {
   Download,
   FileText,
   History,
+  Image as ImageIcon,
   ImagePlus,
   Loader2,
   Plus,
@@ -22,14 +23,18 @@ import {
 import { toast } from 'sonner';
 import { useStudio } from '@/context/StudioContext';
 import {
+  useCreateSavedSceneMutation,
+  useDeleteSavedSceneMutation,
   useDeleteStoryboardJobMutation,
   useGenerateStoryboardMutation,
+  useSavedScenesQuery,
   useStoryboardJobsQuery,
 } from '@/lib/api';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent } from '@/components/ui/Dialog';
 import { cn } from '@/lib/utils';
 import type {
+  SavedSceneItem,
   SavedStoryboardReference,
   StoryboardJob,
   StoryboardReferencePayload,
@@ -156,6 +161,7 @@ export function AnimatePage() {
   const search = useSearch({ from: '/animate' });
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sceneFileInputRef = useRef<HTMLInputElement | null>(null);
   const lastRouteKeyRef = useRef<string>('');
 
   const [selectedSlug, setSelectedSlug] = useState<string>(search.product || '');
@@ -165,6 +171,7 @@ export function AnimatePage() {
   const [sceneCount, setSceneCount] = useState<number>(3);
   const [durationSec, setDurationSec] = useState<number>(8);
   const [setting, setSetting] = useState<StoryboardSettingKey>('cozy_desk');
+  const [selectedSceneId, setSelectedSceneId] = useState<string | null>(null);
   const [generateCleanHero, setGenerateCleanHero] = useState<boolean>(true);
   const [notes, setNotes] = useState<string>('');
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
@@ -172,7 +179,7 @@ export function AnimatePage() {
   const [deleteTargetJob, setDeleteTargetJob] = useState<StoryboardJob | null>(null);
   const [copiedFlow, setCopiedFlow] = useState<boolean>(false);
   const [copiedBoardPrompt, setCopiedBoardPrompt] = useState<boolean>(false);
-  const [zoomTarget, setZoomTarget] = useState<'storyboard' | 'hero' | null>(null);
+  const [zoomTarget, setZoomTarget] = useState<'storyboard' | 'hero' | 'scene' | null>(null);
 
   // Only resolve a catalog product when one is explicitly selected (never auto-pick products[0])
   const activeProduct = useMemo(() => {
@@ -183,8 +190,17 @@ export function AnimatePage() {
   // Show saved projects for the active product, or all recent saved projects when opened directly
   const jobsQuery = useStoryboardJobsQuery(activeProduct ? activeProduct.slug : undefined, true);
   const savedJobs = jobsQuery.data?.jobs || [];
+  const scenesQuery = useSavedScenesQuery(true);
+  const savedScenes: SavedSceneItem[] = scenesQuery.data?.scenes || [];
   const generateMutation = useGenerateStoryboardMutation(getIdToken);
   const deleteMutation = useDeleteStoryboardJobMutation(getIdToken);
+  const createSceneMutation = useCreateSavedSceneMutation(getIdToken);
+  const deleteSceneMutation = useDeleteSavedSceneMutation(getIdToken);
+
+  const selectedScene = useMemo(
+    () => (selectedSceneId ? savedScenes.find((s) => s.sceneId === selectedSceneId) || null : null),
+    [savedScenes, selectedSceneId]
+  );
 
   // Automatically refresh projects when user switches back from another app on mobile
   useEffect(() => {
@@ -265,6 +281,7 @@ export function AnimatePage() {
     setSceneCount(job.sceneCount || 3);
     setDurationSec(job.durationSec || 8);
     setSetting(job.setting || 'cozy_desk');
+    setSelectedSceneId(job.sceneId && savedScenes.some((s) => s.sceneId === job.sceneId) ? job.sceneId : null);
     setGenerateCleanHero(job.generateCleanHero !== false);
     setNotes(job.notes || '');
     if (!activeProduct) {
@@ -288,6 +305,49 @@ export function AnimatePage() {
     setSelectedRefs([]);
     setCustomProductName('');
     setNotes('');
+  };
+
+  const handleUploadScene = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast.error('Please upload a JPG, PNG, or WebP scene image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error(`${file.name} is over 5 MB. Please choose a smaller scene image.`);
+      return;
+    }
+    try {
+      const loaded = await readFileAsImage(file);
+      const saved = await createSceneMutation.mutateAsync({
+        base64: loaded.base64,
+        mimeType: loaded.mimeType,
+        filename: loaded.filename,
+      });
+      setSelectedSceneId(saved.sceneId);
+      if (saved.warning) {
+        toast.warning(saved.warning);
+      } else {
+        toast.success(`Clean 9:16 scene "${saved.name}" saved & selected!`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to save scene.');
+    }
+  };
+
+  const handleDeleteScene = async (sceneId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await deleteSceneMutation.mutateAsync(sceneId);
+      if (selectedSceneId === sceneId) {
+        setSelectedSceneId(null);
+      }
+      toast.success('Deleted saved scene.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not delete scene.');
+    }
   };
 
   const toggleThumbnailRef = (thumb: ThumbnailItem) => {
@@ -403,6 +463,7 @@ export function AnimatePage() {
         sceneCount,
         durationSec,
         setting,
+        sceneId: selectedSceneId || undefined,
         generateCleanHero,
         notes: notes.trim() || undefined,
         references: payloadRefs,
@@ -794,23 +855,155 @@ export function AnimatePage() {
             </div>
           </div>
 
-          {/* Setting / Surface Style */}
-          <div className="space-y-1.5">
-            <label htmlFor="setting-select" className="block text-xs font-medium text-zinc-200">
-              Setting / Surface Style
-            </label>
-            <select
-              id="setting-select"
-              value={setting}
-              onChange={(e) => setSetting(e.target.value as StoryboardSettingKey)}
-              className="w-full h-9 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
-            >
-              {SETTING_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+          {/* Background Scene Picker (Upload once -> Clean 9:16 cached & reusable) */}
+          <div className="space-y-2.5 pt-1 border-t border-zinc-800/80">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200 flex items-center gap-1.5">
+                  <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Scene / Background</span>
+                </h3>
+                <p className="text-[11px] text-zinc-400">
+                  Upload a scene once — cleaned to 9:16 &amp; saved for reuse as your 3rd Flow image.
+                </p>
+              </div>
+              <input
+                ref={sceneFileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={handleUploadScene}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={createSceneMutation.isPending}
+                onClick={() => sceneFileInputRef.current?.click()}
+              >
+                {createSceneMutation.isPending ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                    <span>Cleaning...</span>
+                  </>
+                ) : (
+                  <>
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>Add Scene</span>
+                  </>
+                )}
+              </Button>
+            </div>
+
+            {createSceneMutation.isPending && (
+              <div className="rounded-xl border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200 flex items-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span>Generating clean 9:16 background scene &amp; saving to your workspace...</span>
+              </div>
+            )}
+
+            {savedScenes.length > 0 && (
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {/* Preset Fallback Card */}
+                <button
+                  type="button"
+                  onClick={() => setSelectedSceneId(null)}
+                  className={cn(
+                    'shrink-0 w-20 rounded-xl border p-1.5 text-left transition-all flex flex-col justify-between gap-1.5 focus:outline-none',
+                    !selectedSceneId
+                      ? 'border-amber-400 bg-amber-400/10 ring-1 ring-amber-400/40'
+                      : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-600'
+                  )}
+                >
+                  <div className="aspect-[9/16] w-full rounded-lg bg-zinc-900 border border-dashed border-zinc-700 flex flex-col items-center justify-center gap-1 text-zinc-400">
+                    <Sparkles className="w-4 h-4 text-amber-400/80" />
+                    <span className="text-[9px] font-medium">Preset</span>
+                  </div>
+                  <p className="text-[10px] font-medium text-zinc-200 truncate text-center">
+                    Text Style
+                  </p>
+                </button>
+
+                {savedScenes.map((sc) => {
+                  const isActive = selectedSceneId === sc.sceneId;
+                  return (
+                    <div
+                      key={sc.sceneId}
+                      onClick={() => setSelectedSceneId(sc.sceneId)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') setSelectedSceneId(sc.sceneId);
+                      }}
+                      className={cn(
+                        'group relative shrink-0 w-20 rounded-xl border p-1.5 cursor-pointer transition-all flex flex-col justify-between gap-1.5',
+                        isActive
+                          ? 'border-amber-400 bg-amber-400/10 ring-1 ring-amber-400/40'
+                          : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-600'
+                      )}
+                      title={sc.summary || sc.name}
+                    >
+                      <div className="relative aspect-[9/16] w-full rounded-lg overflow-hidden bg-zinc-900">
+                        <img
+                          src={sc.cleanImageUrl}
+                          alt={sc.name}
+                          className="w-full h-full object-cover"
+                        />
+                        {isActive && (
+                          <div className="absolute top-1 left-1 w-4 h-4 rounded-full bg-amber-400 text-zinc-950 flex items-center justify-center shadow">
+                            <Check className="w-2.5 h-2.5 stroke-[3]" />
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => void handleDeleteScene(sc.sceneId, e)}
+                          title="Delete saved scene"
+                          className="absolute top-1 right-1 w-5 h-5 rounded-md bg-zinc-950/85 hover:bg-red-500 text-zinc-200 flex items-center justify-center opacity-80 group-hover:opacity-100 transition-colors"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                      <p className="text-[10px] font-medium text-zinc-200 truncate text-center">
+                        {sc.name}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {selectedScene ? (
+              <div className="rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-amber-200 truncate">
+                  Using clean 9:16 scene: <strong>{selectedScene.name}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSceneId(null)}
+                  className="text-zinc-400 hover:text-zinc-200 underline shrink-0"
+                >
+                  Use preset instead
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <label htmlFor="setting-select" className="block text-[11px] font-medium text-zinc-400">
+                  Or pick a text preset
+                </label>
+                <select
+                  id="setting-select"
+                  value={setting}
+                  onChange={(e) => setSetting(e.target.value as StoryboardSettingKey)}
+                  className="w-full h-9 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+                >
+                  {SETTING_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Hands-free Hero Thumbnail Toggle */}
@@ -1096,6 +1289,17 @@ export function AnimatePage() {
                     </Button>
                   ) : null}
 
+                  {activeJob.cleanSceneImageUrl && (
+                    <a
+                      href={`${activeJob.cleanSceneImageUrl}?download=1`}
+                      download={`${slugBase}_clean_scene_9x16.jpg`}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 text-xs font-semibold transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download Clean Scene</span>
+                    </a>
+                  )}
+
                   {activeJob.storyboardImageUrl && (
                     <a
                       href={`${activeJob.storyboardImageUrl}?download=1`}
@@ -1177,93 +1381,211 @@ export function AnimatePage() {
                 </div>
               )}
 
-              {/* Generated Visuals: Clean Hands-Free Hero + Storyboard Side by Side */}
-              {(activeJob.cleanHeroImageUrl || activeJob.storyboardImageUrl) && (
-                <div
-                  className={cn(
-                    'grid gap-4',
-                    activeJob.cleanHeroImageUrl && activeJob.storyboardImageUrl
-                      ? 'grid-cols-1 sm:grid-cols-12'
-                      : 'grid-cols-1'
-                  )}
-                >
-                  {activeJob.cleanHeroImageUrl && (
-                    <div
-                      className={cn(
-                        'rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden flex flex-col',
-                        activeJob.storyboardImageUrl ? 'sm:col-span-5' : ''
-                      )}
-                    >
-                      <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-zinc-200 truncate">
-                          1. Clean Hands-Free Thumbnail (9:16)
-                        </span>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setZoomTarget('hero')}
-                        >
-                          <ZoomIn className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
-                      <div className="p-3 bg-zinc-950/70 flex-1 flex items-center justify-center">
-                        <button
-                          type="button"
-                          onClick={() => setZoomTarget('hero')}
-                          className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-[260px] w-full focus:outline-none"
-                        >
-                          <img
-                            src={activeJob.cleanHeroImageUrl}
-                            alt={`${activeJob.productName} Clean Hands-Free Hero`}
-                            className="w-full h-auto object-contain"
-                          />
-                          <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
-                            <ZoomIn className="w-3 h-3" />
-                            <span>Zoom</span>
+              {/* Generated Visuals: Clean Thumbnail + Clean Background Scene + Storyboard */}
+              {(activeJob.cleanHeroImageUrl || activeJob.cleanSceneImageUrl || activeJob.storyboardImageUrl) && (
+                <div className="space-y-4">
+                  {/* Top Row: 9:16 Images (Hero + Clean Scene when both exist; or Hero + Storyboard side-by-side when no custom scene) */}
+                  {activeJob.cleanSceneImageUrl ? (
+                    <>
+                      <div
+                        className={cn(
+                          'grid gap-4',
+                          activeJob.cleanHeroImageUrl ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                        )}
+                      >
+                        {activeJob.cleanHeroImageUrl && (
+                          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden flex flex-col">
+                            <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-zinc-200 truncate">
+                                1. Clean Hands-Free Thumbnail (9:16)
+                              </span>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setZoomTarget('hero')}
+                              >
+                                <ZoomIn className="w-3.5 h-3.5" />
+                              </Button>
+                            </div>
+                            <div className="p-3 bg-zinc-950/70 flex-1 flex items-center justify-center">
+                              <button
+                                type="button"
+                                onClick={() => setZoomTarget('hero')}
+                                className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-[230px] w-full focus:outline-none"
+                              >
+                                <img
+                                  src={activeJob.cleanHeroImageUrl}
+                                  alt={`${activeJob.productName} Clean Hands-Free Hero`}
+                                  className="w-full h-auto object-contain"
+                                />
+                                <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+                                  <ZoomIn className="w-3 h-3" />
+                                  <span>Zoom</span>
+                                </div>
+                              </button>
+                            </div>
                           </div>
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                        )}
 
-                  {activeJob.storyboardImageUrl && (
+                        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden flex flex-col">
+                          <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-zinc-200 truncate">
+                              {activeJob.cleanHeroImageUrl ? '2. ' : '1. '}Clean Background Scene (9:16)
+                              {activeJob.sceneName ? ` · ${activeJob.sceneName}` : ''}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setZoomTarget('scene')}
+                            >
+                              <ZoomIn className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                          <div className="p-3 bg-zinc-950/70 flex-1 flex items-center justify-center">
+                            <button
+                              type="button"
+                              onClick={() => setZoomTarget('scene')}
+                              className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-[230px] w-full focus:outline-none"
+                            >
+                              <img
+                                src={activeJob.cleanSceneImageUrl}
+                                alt={`${activeJob.sceneName || 'Clean Background Scene'}`}
+                                className="w-full h-auto object-contain"
+                              />
+                              <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+                                <ZoomIn className="w-3 h-3" />
+                                <span>Zoom</span>
+                              </div>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {activeJob.storyboardImageUrl && (
+                        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden flex flex-col">
+                          <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-zinc-200 truncate">
+                              {activeJob.cleanHeroImageUrl ? '3. ' : '2. '}Product Storyboard ({activeJob.sceneCount} Scenes · {activeJob.durationSec}s)
+                            </span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setZoomTarget('storyboard')}
+                            >
+                              <ZoomIn className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                          <div className="p-3 bg-zinc-950/70 flex-1 flex items-center justify-center">
+                            <button
+                              type="button"
+                              onClick={() => setZoomTarget('storyboard')}
+                              className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-md w-full focus:outline-none"
+                            >
+                              <img
+                                src={activeJob.storyboardImageUrl}
+                                alt={`${activeJob.productName} Storyboard`}
+                                className="w-full h-auto object-contain"
+                              />
+                              <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+                                <ZoomIn className="w-3 h-3" />
+                                <span>Zoom</span>
+                              </div>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  ) : (
                     <div
                       className={cn(
-                        'rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden flex flex-col',
-                        activeJob.cleanHeroImageUrl ? 'sm:col-span-7' : ''
+                        'grid gap-4',
+                        activeJob.cleanHeroImageUrl && activeJob.storyboardImageUrl
+                          ? 'grid-cols-1 sm:grid-cols-12'
+                          : 'grid-cols-1'
                       )}
                     >
-                      <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-zinc-200 truncate">
-                          2. Product Storyboard ({activeJob.sceneCount} Scenes · {activeJob.durationSec}s)
-                        </span>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setZoomTarget('storyboard')}
+                      {activeJob.cleanHeroImageUrl && (
+                        <div
+                          className={cn(
+                            'rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden flex flex-col',
+                            activeJob.storyboardImageUrl ? 'sm:col-span-5' : ''
+                          )}
                         >
-                          <ZoomIn className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
-                      <div className="p-3 bg-zinc-950/70 flex-1 flex items-center justify-center">
-                        <button
-                          type="button"
-                          onClick={() => setZoomTarget('storyboard')}
-                          className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-md w-full focus:outline-none"
-                        >
-                          <img
-                            src={activeJob.storyboardImageUrl}
-                            alt={`${activeJob.productName} Storyboard`}
-                            className="w-full h-auto object-contain"
-                          />
-                          <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
-                            <ZoomIn className="w-3 h-3" />
-                            <span>Zoom</span>
+                          <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-zinc-200 truncate">
+                              1. Clean Hands-Free Thumbnail (9:16)
+                            </span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setZoomTarget('hero')}
+                            >
+                              <ZoomIn className="w-3.5 h-3.5" />
+                            </Button>
                           </div>
-                        </button>
-                      </div>
+                          <div className="p-3 bg-zinc-950/70 flex-1 flex items-center justify-center">
+                            <button
+                              type="button"
+                              onClick={() => setZoomTarget('hero')}
+                              className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-[260px] w-full focus:outline-none"
+                            >
+                              <img
+                                src={activeJob.cleanHeroImageUrl}
+                                alt={`${activeJob.productName} Clean Hands-Free Hero`}
+                                className="w-full h-auto object-contain"
+                              />
+                              <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+                                <ZoomIn className="w-3 h-3" />
+                                <span>Zoom</span>
+                              </div>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {activeJob.storyboardImageUrl && (
+                        <div
+                          className={cn(
+                            'rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden flex flex-col',
+                            activeJob.cleanHeroImageUrl ? 'sm:col-span-7' : ''
+                          )}
+                        >
+                          <div className="px-3.5 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-zinc-200 truncate">
+                              2. Product Storyboard ({activeJob.sceneCount} Scenes · {activeJob.durationSec}s)
+                            </span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setZoomTarget('storyboard')}
+                            >
+                              <ZoomIn className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                          <div className="p-3 bg-zinc-950/70 flex-1 flex items-center justify-center">
+                            <button
+                              type="button"
+                              onClick={() => setZoomTarget('storyboard')}
+                              className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-md w-full focus:outline-none"
+                            >
+                              <img
+                                src={activeJob.storyboardImageUrl}
+                                alt={`${activeJob.productName} Storyboard`}
+                                className="w-full h-auto object-contain"
+                              />
+                              <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+                                <ZoomIn className="w-3 h-3" />
+                                <span>Zoom</span>
+                              </div>
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1277,9 +1599,20 @@ export function AnimatePage() {
                       Google Flow Prompt (Ingredients to Video · 9:16 · {activeJob.durationSec}s)
                     </h3>
                     <p className="text-[11px] text-zinc-400">
-                      Attach <strong>ONLY 2 images</strong> in Flow:{' '}
-                      {activeJob.cleanHeroImageUrl ? 'Clean Hands-Free Thumbnail' : 'Primary Thumbnail'} +{' '}
-                      Storyboard. Turn ON <strong>Return silent videos</strong> in Flow settings to avoid audio errors.
+                      {activeJob.cleanSceneImageUrl ? (
+                        <>
+                          Attach <strong>3 images</strong> in Flow:{' '}
+                          {activeJob.cleanHeroImageUrl ? 'Clean Hands-Free Thumbnail' : 'Primary Thumbnail'} +{' '}
+                          <strong>Clean Background Scene</strong> + Storyboard. Turn ON{' '}
+                          <strong>Return silent videos</strong> in Flow settings.
+                        </>
+                      ) : (
+                        <>
+                          Attach <strong>ONLY 2 images</strong> in Flow:{' '}
+                          {activeJob.cleanHeroImageUrl ? 'Clean Hands-Free Thumbnail' : 'Primary Thumbnail'} +{' '}
+                          Storyboard. Turn ON <strong>Return silent videos</strong> in Flow settings.
+                        </>
+                      )}
                     </p>
                   </div>
                   <Button
@@ -1364,18 +1697,22 @@ export function AnimatePage() {
         </div>
       </div>
 
-      {/* Fullscreen Zoom Modal (Clean Hero or Storyboard) */}
+      {/* Fullscreen Zoom Modal (Clean Hero, Clean Scene, or Storyboard) */}
       <Dialog open={zoomTarget !== null} onOpenChange={(open) => !open && setZoomTarget(null)}>
         <DialogContent
           title={
             zoomTarget === 'hero'
               ? `${activeJob?.productTitle || activeProduct?.name || 'Product'} · Clean Hands-Free Thumbnail`
-              : `${activeJob?.productTitle || activeProduct?.name || 'Product'} · Product Storyboard`
+              : zoomTarget === 'scene'
+                ? `${activeJob?.sceneName || 'Clean Background Scene'} · 9:16 Scene`
+                : `${activeJob?.productTitle || activeProduct?.name || 'Product'} · Product Storyboard`
           }
           subtitle={
             zoomTarget === 'hero'
               ? '9:16 Hands-Free Product Lock for Google Flow'
-              : `${activeJob?.sceneCount || sceneCount} scenes · ${activeJob?.durationSec || durationSec}s · 9:16 Google Flow`
+              : zoomTarget === 'scene'
+                ? '9:16 Empty Background Scene Lock for Google Flow'
+                : `${activeJob?.sceneCount || sceneCount} scenes · ${activeJob?.durationSec || durationSec}s · 9:16 Google Flow`
           }
         >
           <div className="flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden p-2">
@@ -1383,6 +1720,13 @@ export function AnimatePage() {
               <img
                 src={activeJob.cleanHeroImageUrl}
                 alt="Generated Clean Hands-Free Thumbnail"
+                className="max-h-[75dvh] w-auto max-w-full rounded-lg object-contain"
+              />
+            )}
+            {zoomTarget === 'scene' && activeJob?.cleanSceneImageUrl && (
+              <img
+                src={activeJob.cleanSceneImageUrl}
+                alt="Generated Clean Background Scene"
                 className="max-h-[75dvh] w-auto max-w-full rounded-lg object-contain"
               />
             )}
@@ -1403,6 +1747,16 @@ export function AnimatePage() {
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Download Clean Thumbnail JPG</span>
+              </a>
+            )}
+            {zoomTarget === 'scene' && activeJob?.cleanSceneImageUrl && (
+              <a
+                href={`${activeJob.cleanSceneImageUrl}?download=1`}
+                download={`${slugBase}_clean_scene_9x16.jpg`}
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-semibold transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Clean Scene JPG</span>
               </a>
             )}
             {zoomTarget === 'storyboard' && activeJob?.storyboardImageUrl && (
