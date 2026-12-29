@@ -1251,6 +1251,35 @@ async function loadStoryboardAsset(jobRef, kind, expectedChunks) {
   return { mimeType, buffer: Buffer.from(combined, 'base64') };
 }
 
+function withTimeout(promise, ms, message) {
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(message || 'Database request timed out.');
+      err.status = 504;
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+// List document refs ONLY (does NOT download 700 KB base64 chunk payloads, cutting delete read-units by 99.9%)
+async function deleteAssetsSubcollection(parentRef) {
+  const assetRefs = await parentRef.collection('assets').listDocuments();
+  const BATCH_LIMIT = 400;
+  for (let i = 0; i < assetRefs.length; i += BATCH_LIMIT) {
+    const slice = assetRefs.slice(i, i + BATCH_LIMIT);
+    const batch = adminDb.batch();
+    for (const ref of slice) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
+  return assetRefs.length;
+}
+
 function serializeStoryboardJob(data) {
   if (!data) return null;
   const jobId = String(data.jobId || '');
@@ -1587,7 +1616,11 @@ app.delete('/api/storyboard/scenes/:sceneId', requireAllowedUser, async (req, re
       return res.status(400).json({ error: 'Invalid scene ID.' });
     }
     const sceneRef = adminDb.collection('saved_scenes').doc(sceneId);
-    const snap = await sceneRef.get();
+    const snap = await withTimeout(
+      sceneRef.get(),
+      15_000,
+      'Delete timed out — the database may have hit its daily free quota.'
+    );
     if (!snap.exists) {
       return res.status(404).json({ error: 'Saved scene not found.' });
     }
@@ -1595,24 +1628,23 @@ app.delete('/api/storyboard/scenes/:sceneId', requireAllowedUser, async (req, re
     if (data.ownerEmail !== req.studioAuth.email) {
       return res.status(403).json({ error: 'Access denied.' });
     }
-    const assetsSnap = await sceneRef.collection('assets').get();
-    const assetDocs = assetsSnap.docs;
-    const BATCH_LIMIT = 400;
-    for (let i = 0; i < assetDocs.length; i += BATCH_LIMIT) {
-      const slice = assetDocs.slice(i, i + BATCH_LIMIT);
-      const batch = adminDb.batch();
-      for (const d of slice) {
-        batch.delete(d.ref);
-      }
-      await batch.commit();
-    }
-    await sceneRef.delete();
+    await withTimeout(
+      (async () => {
+        await deleteAssetsSubcollection(sceneRef);
+        await sceneRef.delete();
+      })(),
+      15_000,
+      'Delete timed out — the database may have hit its daily free quota.'
+    );
     evictCachedImagesByPrefix(`scene:${sceneId}`);
     invalidateUserScenesCache(req.studioAuth.email);
     return res.json({ ok: true, deletedId: sceneId });
   } catch (err) {
     console.error('Delete saved scene error:', err);
-    return res.status(500).json({ error: 'Failed to delete saved scene.' });
+    if (isFirestoreQuotaError(err)) {
+      return res.status(503).json({ error: 'Daily free-tier database quota reached. Try again after the daily reset.' });
+    }
+    return res.status(err.status || 500).json({ error: err.message || 'Failed to delete saved scene.' });
   }
 });
 
@@ -1782,7 +1814,11 @@ app.delete('/api/storyboard/jobs/:jobId', requireAllowedUser, async (req, res) =
       return res.status(400).json({ error: 'Invalid job ID.' });
     }
     const jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
-    const snap = await jobRef.get();
+    const snap = await withTimeout(
+      jobRef.get(),
+      15_000,
+      'Delete timed out — the database may have hit its daily free quota.'
+    );
     if (!snap.exists) {
       return res.status(404).json({ error: 'Project not found.' });
     }
@@ -1790,28 +1826,28 @@ app.delete('/api/storyboard/jobs/:jobId', requireAllowedUser, async (req, res) =
     if (data.ownerEmail !== req.studioAuth.email) {
       return res.status(403).json({ error: 'Access denied.' });
     }
-    const assetsSnap = await jobRef.collection('assets').get();
-    const assetDocs = assetsSnap.docs;
-    const BATCH_LIMIT = 400;
-    for (let i = 0; i < assetDocs.length; i += BATCH_LIMIT) {
-      const slice = assetDocs.slice(i, i + BATCH_LIMIT);
-      const batch = adminDb.batch();
-      for (const d of slice) {
-        batch.delete(d.ref);
-      }
-      await batch.commit();
-    }
-    await jobRef.delete();
+    const deletedAssetDocs = await withTimeout(
+      (async () => {
+        const count = await deleteAssetsSubcollection(jobRef);
+        await jobRef.delete();
+        return count;
+      })(),
+      15_000,
+      'Delete timed out — the database may have hit its daily free quota.'
+    );
     evictCachedImagesByPrefix(`job:${jobId}:`);
     invalidateUserJobsCache(req.studioAuth.email);
     return res.json({
       ok: true,
       deletedId: jobId,
-      deletedAssetDocs: assetDocs.length,
+      deletedAssetDocs,
     });
   } catch (err) {
     console.error('Delete storyboard job error:', err);
-    return res.status(500).json({ error: 'Failed to delete project.' });
+    if (isFirestoreQuotaError(err)) {
+      return res.status(503).json({ error: 'Daily free-tier database quota reached. Try again after the daily reset.' });
+    }
+    return res.status(err.status || 500).json({ error: err.message || 'Failed to delete project.' });
   }
 });
 
@@ -1909,17 +1945,7 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
 
     // Clear stale chunked assets when overriding an existing project so zero orphaned chunks remain
     if (isOverridingExisting) {
-      const oldAssetsSnap = await jobRef.collection('assets').get();
-      const oldDocs = oldAssetsSnap.docs;
-      const BATCH_LIMIT = 400;
-      for (let i = 0; i < oldDocs.length; i += BATCH_LIMIT) {
-        const slice = oldDocs.slice(i, i + BATCH_LIMIT);
-        const batch = adminDb.batch();
-        for (const d of slice) {
-          batch.delete(d.ref);
-        }
-        await batch.commit();
-      }
+      await deleteAssetsSubcollection(jobRef);
     }
 
     const savedReferencesMeta = [];

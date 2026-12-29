@@ -305,16 +305,28 @@ export function useDeleteStoryboardJobMutation(getIdToken: () => Promise<string 
       if (token) {
         headers.Authorization = `Bearer ${token}`;
       }
-      const resp = await fetch(`/api/storyboard/jobs/${encodeURIComponent(jobId)}`, {
-        method: 'DELETE',
-        credentials: 'same-origin',
-        headers,
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(data.error || 'Failed to delete storyboard.');
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20_000);
+      try {
+        const resp = await fetch(`/api/storyboard/jobs/${encodeURIComponent(jobId)}`, {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers,
+          signal: controller.signal,
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(data.error || 'Failed to delete project.');
+        }
+        return data as { ok: boolean; deletedId: string };
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          throw new Error('Delete timed out — the database may have hit its daily free quota. Please try again later.');
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
       }
-      return data as { ok: boolean; deletedId: string };
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['storyboard-jobs'] });
@@ -372,16 +384,28 @@ export function useDeleteSavedSceneMutation(getIdToken: () => Promise<string | n
       const token = await getIdToken();
       const headers: Record<string, string> = {};
       if (token) headers.Authorization = `Bearer ${token}`;
-      const resp = await fetch(`/api/storyboard/scenes/${encodeURIComponent(sceneId)}`, {
-        method: 'DELETE',
-        credentials: 'same-origin',
-        headers,
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(data.error || 'Failed to delete saved scene.');
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20_000);
+      try {
+        const resp = await fetch(`/api/storyboard/scenes/${encodeURIComponent(sceneId)}`, {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers,
+          signal: controller.signal,
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(data.error || 'Failed to delete saved scene.');
+        }
+        return data as { ok: boolean; deletedId: string };
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          throw new Error('Delete timed out — the database may have hit its daily free quota. Please try again later.');
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
       }
-      return data as { ok: boolean; deletedId: string };
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['storyboard-scenes'] });
