@@ -9,17 +9,6 @@ import {
   type Auth,
   type User,
 } from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getFirestore,
-  onSnapshot,
-  query,
-  setDoc,
-  updateDoc,
-  where,
-  type Firestore,
-} from 'firebase/firestore';
 import { toast } from 'sonner';
 import {
   clearSession,
@@ -114,10 +103,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   );
 
   const authRef = useRef<Auth | null>(null);
-  const dbRef = useRef<Firestore | null>(null);
   const appRef = useRef<FirebaseApp | null>(null);
-  const previewCatalogRef = useRef<Product[]>(previewCatalog);
-  previewCatalogRef.current = previewCatalog;
 
   const setBanner = useCallback((message: string, showOpenBrowser = false) => {
     if (!message) {
@@ -191,7 +177,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     tiktokStatusQuery.refetch();
   }, [ensureSignedIn, tiktokStatusQuery]);
 
-  // Initialize Firebase once & verify signed-in user against allowed_users
+  // Initialize Firebase Auth once & verify signed-in user against PostgreSQL allowlist
   useEffect(() => {
     let active = true;
     let unsubAuth: (() => void) | null = null;
@@ -201,10 +187,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         if (!active) return;
         const app = initializeApp(cfg);
         const auth = getAuth(app);
-        const db = getFirestore(app, cfg.firestoreDatabaseId);
         appRef.current = app;
         authRef.current = auth;
-        dbRef.current = db;
 
         unsubAuth = onAuthStateChanged(auth, async (nextUser) => {
           if (!active) return;
@@ -264,106 +248,74 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     };
   }, [clearBanner, setBanner]);
 
-  // Subscribe to owner-scoped Firestore products ONLY when allowlisted & catalog is loaded
-  useEffect(() => {
-    if (!user || !isAllowed || !dbRef.current || previewCatalog.length === 0) return;
-    const db = dbRef.current;
-    const q = query(collection(db, 'products'), where('ownerId', '==', user.uid));
-    let seededOnce = false;
-
-    const unsub = onSnapshot(
-      q,
-      async (snapshot) => {
-        const docs: Product[] = snapshot.docs.map((d) => {
-          const data = d.data() as Omit<Product, '_docId'>;
-          return {
-            ...data,
-            slug: data.slug || d.id,
-            posts: data.posts || [],
-            thumbnails: data.thumbnails || [],
-            _docId: d.id,
-          };
-        });
-
-        if (!seededOnce) {
-          seededOnce = true;
-          const existingSlugs = new Set(docs.map((d) => d.slug));
-          const missing = previewCatalogRef.current.filter((item) => !existingSlugs.has(item.slug));
-          for (const item of missing) {
-            const targetId = docIdFor(user.uid, item.slug);
-            try {
-              await setDoc(doc(db, 'products', targetId), {
-                ownerId: user.uid,
-                slug: item.slug,
-                name: item.name,
-                language: item.language || 'Taglish',
-                videoFolderId: item.videoFolderId || '',
-                thumbFolderId: item.thumbFolderId || '',
-                used: Boolean(item.used),
-                posts: item.posts || [],
-                thumbnails: item.thumbnails || [],
-                updatedAt: new Date().toISOString(),
-              });
-            } catch (err) {
-              console.error('Firestore seed error:', err);
-            }
-          }
-        }
-
-        if (docs.length > 0) {
-          const orderMap = new Map(previewCatalogRef.current.map((c, idx) => [c.slug, idx]));
-          docs.sort((a, b) => {
-            const ia = orderMap.has(a.slug) ? (orderMap.get(a.slug) ?? 999) : 999;
-            const ib = orderMap.has(b.slug) ? (orderMap.get(b.slug) ?? 999) : 999;
-            return ia - ib || a.name.localeCompare(b.name);
-          });
-          setFirestoreProducts(docs);
-        }
-      },
-      (err) => {
-        console.error('Firestore listener error:', err);
-        setBanner('Could not sync changes. Please make sure you are signed in and try again.', false);
+  const fetchProductsFromServer = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/products', { credentials: 'same-origin' });
+      if (!resp.ok) throw new Error('Failed to load products.');
+      const data = (await resp.json()) as { products?: Product[] };
+      if (Array.isArray(data.products) && data.products.length > 0) {
+        setFirestoreProducts(data.products);
       }
-    );
+    } catch (err) {
+      console.error('Load products error:', err);
+      setBanner('Could not sync changes. Please make sure you are signed in and try again.', false);
+    }
+  }, [setBanner]);
 
-    return () => unsub();
-  }, [user, isAllowed, previewCatalog.length, setBanner]);
+  // Load owner-scoped PostgreSQL products once allowlisted
+  useEffect(() => {
+    if (!user || !isAllowed) return;
+    void fetchProductsFromServer();
+  }, [user, isAllowed, fetchProductsFromServer]);
 
   const updateProductFields = useCallback(
     async (product: Product, patch: Partial<Product>): Promise<boolean> => {
       const signedUser = await ensureSignedIn();
-      if (!signedUser || !dbRef.current) return false;
-      const db = dbRef.current;
+      if (!signedUser) return false;
       const targetId = product._docId || docIdFor(signedUser.uid, product.slug);
+      const token = await getIdToken();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
       const fullPatch = {
         ...patch,
+        slug: product.slug,
         updatedAt: new Date().toISOString(),
       };
+
+      // Optimistic local state update
+      setFirestoreProducts((prev) => {
+        const list = prev && prev.length > 0 ? prev : previewCatalog;
+        return list.map((p) =>
+          p.slug === product.slug ? { ...p, ...patch, _docId: targetId } : p
+        );
+      });
+
       try {
-        if (product._docId) {
-          await updateDoc(doc(db, 'products', targetId), fullPatch);
-        } else {
-          await setDoc(doc(db, 'products', targetId), {
-            ownerId: signedUser.uid,
-            slug: product.slug,
-            name: product.name,
-            language: product.language || 'Taglish',
-            videoFolderId: product.videoFolderId || '',
-            thumbFolderId: product.thumbFolderId || '',
-            used: Boolean(product.used),
-            posts: product.posts || [],
-            thumbnails: product.thumbnails || [],
-            ...fullPatch,
-          });
+        const resp = await fetch(`/api/products/${encodeURIComponent(targetId)}`, {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify(fullPatch),
+        });
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        const data = (await resp.json()) as { product?: Product };
+        if (data.product) {
+          setFirestoreProducts((prev) =>
+            (prev || []).map((p) => (p.slug === product.slug ? data.product! : p))
+          );
         }
         return true;
       } catch (err) {
-        console.error('Firestore update error:', err);
+        console.error('Product update error:', err);
         toast.error('Could not save changes. Please verify you are signed in.');
+        void fetchProductsFromServer();
         return false;
       }
     },
-    [ensureSignedIn]
+    [ensureSignedIn, fetchProductsFromServer, getIdToken, previewCatalog]
   );
 
   const triggerDirectDraftUpload = useCallback(
@@ -404,6 +356,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         toast.success(`Uploaded #${post.index} (${cut.label}) to ${post.displayName}'s drafts`, {
           id: toastId,
         });
+        void fetchProductsFromServer();
       } catch (err) {
         const upErr = err as UploadDraftError;
         if (upErr.code === 'tiktok_not_connected') {
@@ -421,7 +374,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [clearBanner, ensureSignedIn, openTikTokModal, setBanner, uploadDraftMutation]
+    [clearBanner, ensureSignedIn, fetchProductsFromServer, openTikTokModal, setBanner, uploadDraftMutation]
   );
 
   const products = isAllowed

@@ -6,7 +6,8 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import * as db from './lib/db.js';
+import * as r2 from './lib/r2.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -46,9 +47,9 @@ const adminApp = getApps().length
   ? getApps()[0]
   : initializeApp({ projectId: firebaseConfig.projectId });
 const adminAuth = getAuth(adminApp);
-const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
 const OWNER_EMAIL = (process.env.OWNER_EMAIL || 'mjayson.a@gmail.com').toLowerCase();
+db.configureDefaultOwner(OWNER_EMAIL);
 const TIKTOK_INIT_URL = 'https://open.tiktokapis.com/v2/post/publish/inbox/video/init/';
 const TIKTOK_STATUS_URL = 'https://open.tiktokapis.com/v2/post/publish/status/fetch/';
 const TIKTOK_TOKEN_URL = 'https://open.tiktokapis.com/v2/oauth/token/';
@@ -143,14 +144,12 @@ async function getAllowlistRecord(email, { bypassCache = false } = {}) {
     return { allowed: cached.allowed, role: cached.role };
   }
   try {
-    const snap = await adminDb.collection('allowed_users').doc(normalized).get();
-    const data = snap.exists ? snap.data() || {} : null;
-    const allowed = Boolean(snap.exists && data && data.enabled !== false);
-    const role = allowed ? String(data.role || 'viewer').toLowerCase() : null;
+    const row = await db.getAllowedUser(normalized);
+    const allowed = Boolean(row && row.enabled !== false);
+    const role = allowed ? String(row.role || 'viewer').toLowerCase() : null;
     allowlistCache.set(normalized, { allowed, role, expiresAt: now + ALLOWLIST_CACHE_TTL_MS });
     return { allowed, role };
   } catch (err) {
-    // If Firestore daily quota is exhausted, serve stale positive cache entry if available instead of locking out owner
     if (isFirestoreQuotaError(err) && cached && cached.allowed) {
       return { allowed: cached.allowed, role: cached.role };
     }
@@ -181,17 +180,16 @@ let cachedSessionSecretPromise = null;
 async function getSessionSecret() {
   if (cachedSessionSecretPromise) return cachedSessionSecretPromise;
   cachedSessionSecretPromise = (async () => {
-    const docRef = adminDb.collection('_internal').doc('session_secret');
-    const snap = await docRef.get();
-    const existing = snap.exists ? snap.data()?.key : null;
+    const existingObj = await db.getInternalValue('session_secret');
+    const existing = existingObj?.key;
     if (typeof existing === 'string' && existing.length >= 32) {
       return existing;
     }
     const generated = crypto.randomBytes(32).toString('hex');
-    await docRef.set(
-      { key: generated, createdAt: new Date().toISOString() },
-      { merge: true }
-    );
+    await db.setInternalValue('session_secret', {
+      key: generated,
+      createdAt: new Date().toISOString(),
+    });
     return generated;
   })().catch((err) => {
     cachedSessionSecretPromise = null;
@@ -366,6 +364,83 @@ app.get('/api/catalog/preview', requireAllowedUser, (_req, res) => {
   });
 });
 
+// Board products stored in PostgreSQL (auto-seeds missing initialCatalog items for the signed-in user)
+app.get('/api/products', requireAllowedUser, async (req, res) => {
+  try {
+    const ownerId = String(req.studioAuth.decoded?.uid || req.studioAuth.email);
+    let docs = await db.listProductsByOwner(ownerId);
+    const existingSlugs = new Set(docs.map((d) => d.slug));
+    const missing = initialCatalog.filter((item) => !existingSlugs.has(item.slug || item.id));
+    for (const item of missing) {
+      const slug = item.slug || item.id || '';
+      const docId = `${ownerId}_${slug}`;
+      const seeded = await db.upsertProductDoc(docId, ownerId, slug, {
+        ownerId,
+        slug,
+        name: item.name,
+        language: item.language || 'Taglish',
+        videoFolderId: item.videoFolderId || '',
+        thumbFolderId: item.thumbFolderId || '',
+        used: Boolean(item.used),
+        posts: item.posts || [],
+        thumbnails: item.thumbnails || [],
+        updatedAt: new Date().toISOString(),
+      });
+      docs.push(seeded);
+    }
+
+    const orderMap = new Map(initialCatalog.map((c, idx) => [c.slug || c.id, idx]));
+    docs.sort((a, b) => {
+      const ia = orderMap.has(a.slug) ? orderMap.get(a.slug) : 999;
+      const ib = orderMap.has(b.slug) ? orderMap.get(b.slug) : 999;
+      return ia - ib || String(a.name || '').localeCompare(String(b.name || ''));
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ products: docs });
+  } catch (err) {
+    console.error('List products error:', err);
+    return res.status(500).json({ error: 'Failed to load products.' });
+  }
+});
+
+app.patch('/api/products/:docId', requireAllowedUser, async (req, res) => {
+  try {
+    const ownerId = String(req.studioAuth.decoded?.uid || req.studioAuth.email);
+    const docId = String(req.params.docId || '').trim();
+    if (!docId || docId.length > 200) {
+      return res.status(400).json({ error: 'Invalid product ID.' });
+    }
+    const existing = await db.getProductByDocId(docId);
+    const patch = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+    delete patch._docId;
+    delete patch.ownerId;
+
+    if (existing) {
+      if (existing.ownerId !== ownerId) {
+        return res.status(403).json({ error: 'You do not have permission to update this product.' });
+      }
+      const updated = await db.patchProductDoc(docId, patch);
+      return res.json({ ok: true, product: updated });
+    }
+
+    const slug = String(patch.slug || docId.replace(`${ownerId}_`, '') || '').trim();
+    if (!slug) {
+      return res.status(400).json({ error: 'Missing product slug.' });
+    }
+    const created = await db.upsertProductDoc(docId, ownerId, slug, {
+      ...patch,
+      ownerId,
+      slug,
+      updatedAt: new Date().toISOString(),
+    });
+    return res.json({ ok: true, product: created });
+  } catch (err) {
+    console.error('Update product error:', err);
+    return res.status(500).json({ error: 'Failed to save product changes.' });
+  }
+});
+
 // Editor plans & proxy metadata for a product slug (allowlisted users only)
 app.get('/api/editor/plans/:slug', requireAllowedUser, (req, res) => {
   const slug = String(req.params.slug || '');
@@ -494,8 +569,7 @@ function normalizeAccountId(raw) {
 }
 
 async function getTikTokAppConfig() {
-  const snap = await adminDb.collection('tiktok_accounts').doc('config').get();
-  const data = snap.exists ? snap.data() || {} : {};
+  const data = (await db.getTikTokAccountDoc('config')) || {};
   return {
     clientKey: data.clientKey || process.env.TIKTOK_CLIENT_KEY || '',
     clientSecret: data.clientSecret || process.env.TIKTOK_CLIENT_SECRET || '',
@@ -505,8 +579,7 @@ async function getTikTokAppConfig() {
 async function getTikTokAccountRecord(account) {
   const acctId = normalizeAccountId(account);
   if (!acctId) return null;
-  const snap = await adminDb.collection('tiktok_accounts').doc(acctId).get();
-  const data = snap.exists ? snap.data() || {} : {};
+  const data = (await db.getTikTokAccountDoc(acctId)) || {};
   const suffix = `_${acctId.toUpperCase()}`;
   const accessToken = data.accessToken || process.env[`TIKTOK_ACCESS_TOKEN${suffix}`] || '';
   const refreshToken = data.refreshToken || process.env[`TIKTOK_REFRESH_TOKEN${suffix}`] || '';
@@ -530,19 +603,13 @@ async function fetchTikTokDisplayName(accessToken) {
 }
 
 async function saveTikTokAccountRecord(acctId, fields) {
-  await adminDb
-    .collection('tiktok_accounts')
-    .doc(acctId)
-    .set(
-      {
-        kind: 'account',
-        ownerEmail: OWNER_EMAIL,
-        account: acctId,
-        ...fields,
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true }
-    );
+  await db.upsertTikTokAccountDoc(acctId, {
+    kind: 'account',
+    ownerEmail: OWNER_EMAIL,
+    account: acctId,
+    ...fields,
+    updatedAt: new Date().toISOString(),
+  });
 }
 
 async function ensureValidTikTokAccessToken(account, forceRefresh = false) {
@@ -602,15 +669,15 @@ async function ensureValidTikTokAccessToken(account, forceRefresh = false) {
 async function buildTikTokStatusPayload() {
   const { clientKey, clientSecret } = await getTikTokAppConfig();
   const hasClientCredentials = Boolean(clientKey && clientSecret);
-  const snap = await adminDb.collection('tiktok_accounts').get();
+  const docs = await db.listTikTokAccountDocs();
   const accountMap = new Map();
 
-  for (const docSnap of snap.docs) {
-    if (docSnap.id === 'config') continue;
-    const d = docSnap.data() || {};
-    accountMap.set(docSnap.id, {
-      account: docSnap.id,
-      displayName: d.displayName || `Account ${docSnap.id}`,
+  for (const row of docs) {
+    if (row.id === 'config') continue;
+    const d = row.data || {};
+    accountMap.set(row.id, {
+      account: row.id,
+      displayName: d.displayName || `Account ${row.id}`,
       connected: Boolean(d.accessToken || d.refreshToken),
       hasRefreshToken: Boolean(d.refreshToken),
       expiresAt: Number(d.expiresAt || 0),
@@ -708,18 +775,12 @@ app.post('/api/tiktok/import-env', async (req, res) => {
       const appCfg = {};
       if (parsed.TIKTOK_CLIENT_KEY) appCfg.clientKey = parsed.TIKTOK_CLIENT_KEY;
       if (parsed.TIKTOK_CLIENT_SECRET) appCfg.clientSecret = parsed.TIKTOK_CLIENT_SECRET;
-      await adminDb
-        .collection('tiktok_accounts')
-        .doc('config')
-        .set(
-          {
-            kind: 'app_config',
-            ownerEmail: OWNER_EMAIL,
-            ...appCfg,
-            updatedAt: new Date().toISOString(),
-          },
-          { merge: true }
-        );
+      await db.upsertTikTokAccountDoc('config', {
+        kind: 'app_config',
+        ownerEmail: OWNER_EMAIL,
+        ...appCfg,
+        updatedAt: new Date().toISOString(),
+      });
     }
 
     const acctIds = new Set();
@@ -826,10 +887,9 @@ app.post('/api/tiktok/upload-draft', async (req, res) => {
       return res.status(400).json({ error: 'Invalid or unrecognized Drive video ID.' });
     }
 
-    // Verify caller owns the target product document in Firestore
-    const docRef = adminDb.collection('products').doc(String(productDocId));
-    const snap = await docRef.get();
-    if (!snap.exists || snap.data()?.ownerId !== caller.uid) {
+    // Verify caller owns the target product document in PostgreSQL
+    const existingProduct = await db.getProductByDocId(String(productDocId));
+    if (!existingProduct || existingProduct.ownerId !== caller.uid) {
       return res.status(403).json({ error: 'You do not have permission to update this product.' });
     }
 
@@ -952,10 +1012,9 @@ app.post('/api/tiktok/upload-draft', async (req, res) => {
       await new Promise((r) => setTimeout(r, 2500));
     }
 
-    // Persist draft status directly in Firestore
-    const existing = snap.data();
+    // Persist draft status in PostgreSQL
     const uploadedAt = new Date().toISOString();
-    const updatedPosts = (existing.posts || []).map((p) => {
+    const updatedPosts = (existingProduct.posts || []).map((p) => {
       if (p.id !== postId) return p;
       const prevMap = p.draftStatuses && typeof p.draftStatuses === 'object' ? p.draftStatuses : {};
       return {
@@ -968,7 +1027,7 @@ app.post('/api/tiktok/upload-draft', async (req, res) => {
         },
       };
     });
-    await docRef.update({
+    await db.patchProductDoc(String(productDocId), {
       posts: updatedPosts,
       updatedAt: uploadedAt,
     });
@@ -1115,14 +1174,12 @@ async function loadReferenceImages(rawRefs, ownerEmail) {
         err.status = 400;
         throw err;
       }
-      const srcJobRef = adminDb.collection('storyboard_jobs').doc(srcJobId);
-      const srcSnap = await srcJobRef.get();
-      if (!srcSnap.exists) {
+      const srcData = await db.getStoryboardJob(srcJobId);
+      if (!srcData) {
         const err = new Error(`Saved reference project not found for slot ${i + 1}.`);
         err.status = 404;
         throw err;
       }
-      const srcData = srcSnap.data() || {};
       if (srcData.ownerEmail !== ownerEmail) {
         const err = new Error('Access denied to saved reference image.');
         err.status = 403;
@@ -1136,7 +1193,7 @@ async function loadReferenceImages(rawRefs, ownerEmail) {
         err.status = 404;
         throw err;
       }
-      const asset = await loadStoryboardAsset(srcJobRef, `ref_${refIdx}`, refMeta.chunks);
+      const asset = await loadStoryboardAsset(`jobs/${srcJobId}`, `ref_${refIdx}`);
       if (!asset) {
         const err = new Error(`Saved reference image #${refIdx + 1} data is missing.`);
         err.status = 404;
@@ -1189,73 +1246,27 @@ async function callGeminiGenerateContent(apiKey, model, payload, timeoutMs = 60_
   }
 }
 
-const STORYBOARD_ASSET_CHUNK_CHARS = 700_000;
 const STALE_JOB_MS = 4 * 60 * 1000;
 
-async function saveStoryboardAsset(jobRef, kind, mimeType, base64Data) {
-  const chunks = [];
-  for (let i = 0; i < base64Data.length; i += STORYBOARD_ASSET_CHUNK_CHARS) {
-    chunks.push(base64Data.slice(i, i + STORYBOARD_ASSET_CHUNK_CHARS));
-  }
-  const batch = adminDb.batch();
-  for (let i = 0; i < chunks.length; i += 1) {
-    const docRef = jobRef.collection('assets').doc(`${kind}_${i}`);
-    batch.set(docRef, {
-      kind,
-      index: i,
-      mimeType,
-      data: chunks[i],
-    });
-  }
-  await batch.commit();
-  return chunks.length;
+async function saveStoryboardAsset(r2Prefix, kind, mimeType, base64Data) {
+  await r2.putImageObject(`${r2Prefix}/${kind}`, mimeType, base64Data);
+  return 1;
 }
 
-async function replaceStoryboardAsset(jobRef, kind, oldChunks, mimeType, base64Data) {
-  const chunks = [];
-  for (let i = 0; i < base64Data.length; i += STORYBOARD_ASSET_CHUNK_CHARS) {
-    chunks.push(base64Data.slice(i, i + STORYBOARD_ASSET_CHUNK_CHARS));
-  }
-  const batch = adminDb.batch();
-  for (let i = 0; i < chunks.length; i += 1) {
-    const docRef = jobRef.collection('assets').doc(`${kind}_${i}`);
-    batch.set(docRef, {
-      kind,
-      index: i,
-      mimeType,
-      data: chunks[i],
-    });
-  }
-  const prevCount = Math.max(0, Number(oldChunks || 0));
-  for (let i = chunks.length; i < prevCount; i += 1) {
-    batch.delete(jobRef.collection('assets').doc(`${kind}_${i}`));
-  }
-  await batch.commit();
-  return chunks.length;
+async function replaceStoryboardAsset(r2Prefix, kind, _oldChunks, mimeType, base64Data) {
+  await r2.putImageObject(`${r2Prefix}/${kind}`, mimeType, base64Data);
+  return 1;
 }
 
-async function loadStoryboardAsset(jobRef, kind, expectedChunks) {
-  const count = Math.max(1, Number(expectedChunks || 1));
-  const snaps = await Promise.all(
-    Array.from({ length: count }, (_, i) => jobRef.collection('assets').doc(`${kind}_${i}`).get())
-  );
-  let mimeType = 'image/jpeg';
-  let combined = '';
-  for (const snap of snaps) {
-    if (!snap.exists) return null;
-    const d = snap.data() || {};
-    if (d.mimeType) mimeType = d.mimeType;
-    combined += String(d.data || '');
-  }
-  if (!combined) return null;
-  return { mimeType, buffer: Buffer.from(combined, 'base64') };
+async function loadStoryboardAsset(r2Prefix, kind) {
+  return r2.getImageObject(`${r2Prefix}/${kind}`);
 }
 
 function withTimeout(promise, ms, message) {
   let timer = null;
   const timeoutPromise = new Promise((_, reject) => {
     timer = setTimeout(() => {
-      const err = new Error(message || 'Database request timed out.');
+      const err = new Error(message || 'Storage request timed out.');
       err.status = 504;
       reject(err);
     }, ms);
@@ -1265,19 +1276,8 @@ function withTimeout(promise, ms, message) {
   });
 }
 
-// List document refs ONLY (does NOT download 700 KB base64 chunk payloads, cutting delete read-units by 99.9%)
-async function deleteAssetsSubcollection(parentRef) {
-  const assetRefs = await parentRef.collection('assets').listDocuments();
-  const BATCH_LIMIT = 400;
-  for (let i = 0; i < assetRefs.length; i += BATCH_LIMIT) {
-    const slice = assetRefs.slice(i, i + BATCH_LIMIT);
-    const batch = adminDb.batch();
-    for (const ref of slice) {
-      batch.delete(ref);
-    }
-    await batch.commit();
-  }
-  return assetRefs.length;
+async function deleteAssetsSubcollection(r2Prefix) {
+  return r2.deletePrefix(`${r2Prefix}/`);
 }
 
 function serializeStoryboardJob(data) {
@@ -1369,18 +1369,8 @@ app.get('/api/storyboard/scenes', requireAllowedUser, async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       return res.json({ scenes: cached.scenes });
     }
-    const snap = await adminDb
-      .collection('saved_scenes')
-      .where('ownerEmail', '==', email)
-      .get();
-
-    const items = [];
-    for (const docSnap of snap.docs) {
-      const d = docSnap.data() || {};
-      items.push(serializeSavedScene({ ...d, sceneId: d.sceneId || docSnap.id }));
-    }
-    items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-    const sliced = items.slice(0, 30);
+    const rows = await db.listSavedScenesByOwner(email, 30);
+    const sliced = rows.map((d) => serializeSavedScene(d));
     scenesListCache.set(email, { scenes: sliced, expiresAt: Date.now() + 5 * 60 * 1000 });
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ scenes: sliced });
@@ -1512,8 +1502,7 @@ app.post('/api/storyboard/scenes', requireAllowedUser, async (req, res) => {
 
     const sceneId = `sc_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const createdAt = new Date().toISOString();
-    const sceneRef = adminDb.collection('saved_scenes').doc(sceneId);
-    const cleanChunks = await saveStoryboardAsset(sceneRef, 'clean', cleanMimeType, cleanBase64);
+    const cleanChunks = await saveStoryboardAsset(`scenes/${sceneId}`, 'clean', cleanMimeType, cleanBase64);
 
     const docData = {
       sceneId,
@@ -1526,7 +1515,7 @@ app.post('/api/storyboard/scenes', requireAllowedUser, async (req, res) => {
       warning,
       createdAt,
     };
-    await sceneRef.set(docData);
+    await db.upsertSavedScene(sceneId, ownerEmail, docData);
     invalidateUserScenesCache(ownerEmail);
     const sceneBuf = Buffer.from(cleanBase64, 'base64');
     const sceneExt = cleanMimeType === 'image/png' ? 'png' : cleanMimeType === 'image/webp' ? 'webp' : 'jpg';
@@ -1548,7 +1537,7 @@ app.post('/api/storyboard/scenes', requireAllowedUser, async (req, res) => {
   }
 });
 
-// Serve a cached Clean 9:16 Scene image from the reusable saved_scenes library
+// Serve a cached Clean 9:16 Scene image from Cloudflare R2
 app.get('/api/storyboard/scenes/:sceneId/image', requireAllowedUser, async (req, res) => {
   try {
     const sceneId = String(req.params.sceneId || '').trim();
@@ -1569,16 +1558,14 @@ app.get('/api/storyboard/scenes/:sceneId/image', requireAllowedUser, async (req,
       return res.send(cached.buffer);
     }
 
-    const sceneRef = adminDb.collection('saved_scenes').doc(sceneId);
-    const snap = await sceneRef.get();
-    if (!snap.exists) {
+    const data = await db.getSavedScene(sceneId);
+    if (!data) {
       return res.status(404).json({ error: 'Saved scene not found.' });
     }
-    const data = snap.data() || {};
     if (data.ownerEmail !== req.studioAuth.email) {
       return res.status(403).json({ error: 'Access denied.' });
     }
-    const asset = await loadStoryboardAsset(sceneRef, 'clean', data.cleanChunks || 1);
+    const asset = await loadStoryboardAsset(`scenes/${sceneId}`, 'clean');
     if (!asset) {
       return res.status(404).json({ error: 'Scene image data not found.' });
     }
@@ -1602,48 +1589,41 @@ app.get('/api/storyboard/scenes/:sceneId/image', requireAllowedUser, async (req,
     return res.send(asset.buffer);
   } catch (err) {
     console.error('Load saved scene image error:', err);
-    return res.status(isFirestoreQuotaError(err) ? 503 : 500).json({
-      error: isFirestoreQuotaError(err) ? 'Daily free-tier database quota reached.' : 'Could not load scene image.',
-    });
+    return res.status(500).json({ error: 'Could not load scene image.' });
   }
 });
 
-// Delete a reusable saved scene & its chunked image assets
+// Delete a reusable saved scene & its Cloudflare R2 image
 app.delete('/api/storyboard/scenes/:sceneId', requireAllowedUser, async (req, res) => {
   try {
     const sceneId = String(req.params.sceneId || '').trim();
     if (!/^[A-Za-z0-9_-]{6,64}$/.test(sceneId)) {
       return res.status(400).json({ error: 'Invalid scene ID.' });
     }
-    const sceneRef = adminDb.collection('saved_scenes').doc(sceneId);
-    const snap = await withTimeout(
-      sceneRef.get(),
+    const data = await withTimeout(
+      db.getSavedScene(sceneId),
       15_000,
-      'Delete timed out — the database may have hit its daily free quota.'
+      'Delete timed out while checking saved scene.'
     );
-    if (!snap.exists) {
+    if (!data) {
       return res.status(404).json({ error: 'Saved scene not found.' });
     }
-    const data = snap.data() || {};
     if (data.ownerEmail !== req.studioAuth.email) {
       return res.status(403).json({ error: 'Access denied.' });
     }
     await withTimeout(
       (async () => {
-        await deleteAssetsSubcollection(sceneRef);
-        await sceneRef.delete();
+        await deleteAssetsSubcollection(`scenes/${sceneId}`);
+        await db.deleteSavedScene(sceneId);
       })(),
       15_000,
-      'Delete timed out — the database may have hit its daily free quota.'
+      'Delete timed out while removing saved scene.'
     );
     evictCachedImagesByPrefix(`scene:${sceneId}`);
     invalidateUserScenesCache(req.studioAuth.email);
     return res.json({ ok: true, deletedId: sceneId });
   } catch (err) {
     console.error('Delete saved scene error:', err);
-    if (isFirestoreQuotaError(err)) {
-      return res.status(503).json({ error: 'Daily free-tier database quota reached. Try again after the daily reset.' });
-    }
     return res.status(err.status || 500).json({ error: err.message || 'Failed to delete saved scene.' });
   }
 });
@@ -1658,22 +1638,9 @@ app.get('/api/storyboard/jobs', requireAllowedUser, async (req, res) => {
     if (cached && cached.expiresAt > Date.now()) {
       allJobs = cached.jobs;
     } else {
-      const snap = await adminDb
-        .collection('storyboard_jobs')
-        .where('ownerEmail', '==', email)
-        .get();
-
-      const items = [];
-      for (const docSnap of snap.docs) {
-        const d = docSnap.data() || {};
-        items.push(serializeStoryboardJob({ ...d, jobId: d.jobId || docSnap.id }));
-      }
-      items.sort((a, b) =>
-        String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''))
-      );
-      allJobs = items.slice(0, 30);
+      const rows = await db.listStoryboardJobsByOwner(email, '', 30);
+      allJobs = rows.map((d) => serializeStoryboardJob(d));
       const hasGenerating = allJobs.some((j) => j.status === 'generating');
-      // Cache for 30s when idle (0 Firestore reads on focus/reloads); only 1.5s while actively generating
       jobsListCache.set(email, {
         jobs: allJobs,
         expiresAt: Date.now() + (hasGenerating ? 1500 : 30_000),
@@ -1684,11 +1651,7 @@ app.get('/api/storyboard/jobs', requireAllowedUser, async (req, res) => {
     return res.json({ jobs: filtered.slice(0, 20) });
   } catch (err) {
     console.error('List storyboard jobs error:', err);
-    return res.status(isFirestoreQuotaError(err) ? 503 : 500).json({
-      error: isFirestoreQuotaError(err)
-        ? 'Daily free-tier database quota reached.'
-        : 'Failed to load saved storyboards.',
-    });
+    return res.status(500).json({ error: 'Failed to load saved storyboards.' });
   }
 });
 
@@ -1718,17 +1681,14 @@ app.get('/api/storyboard/jobs/:jobId/image/:kind', requireAllowedUser, async (re
       return res.send(cached.buffer);
     }
 
-    const jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
-    const snap = await jobRef.get();
-    if (!snap.exists) {
+    const data = await db.getStoryboardJob(jobId);
+    if (!data) {
       return res.status(404).json({ error: 'Storyboard job not found.' });
     }
-    const data = snap.data() || {};
     if (data.ownerEmail !== req.studioAuth.email) {
       return res.status(403).json({ error: 'Access denied.' });
     }
 
-    let chunkCount = 1;
     let refFilename = null;
     if (kind.startsWith('ref_')) {
       const refIdx = Number(kind.slice(4));
@@ -1738,22 +1698,19 @@ app.get('/api/storyboard/jobs/:jobId/image/:kind', requireAllowedUser, async (re
       if (!refMeta) {
         return res.status(404).json({ error: 'Reference image not found for this project.' });
       }
-      chunkCount = refMeta.chunks || 1;
       refFilename = refMeta.filename || null;
     } else if (kind === 'scene') {
       if (!data.hasCleanScene) {
         return res.status(404).json({ error: 'Background scene image not available for this project.' });
       }
-      chunkCount = data.cleanSceneChunks || 1;
     } else {
       const hasAsset = kind === 'hero' ? data.hasCleanHero : data.hasStoryboard;
-      chunkCount = kind === 'hero' ? data.cleanHeroChunks : data.storyboardChunks;
       if (!hasAsset) {
         return res.status(404).json({ error: 'Image not available for this storyboard.' });
       }
     }
 
-    const asset = await loadStoryboardAsset(jobRef, kind, chunkCount);
+    const asset = await loadStoryboardAsset(`jobs/${jobId}`, kind);
     if (!asset) {
       return res.status(404).json({ error: 'Image data not found.' });
     }
@@ -1798,42 +1755,36 @@ app.get('/api/storyboard/jobs/:jobId/image/:kind', requireAllowedUser, async (re
     return res.send(asset.buffer);
   } catch (err) {
     console.error('Load storyboard image error:', err);
-    return res.status(isFirestoreQuotaError(err) ? 503 : 500).json({
-      error: isFirestoreQuotaError(err)
-        ? 'Daily free-tier database quota reached.'
-        : 'Could not load storyboard image.',
-    });
+    return res.status(500).json({ error: 'Could not load storyboard image.' });
   }
 });
 
-// Delete a saved storyboard project AND all associated chunked image assets (uploaded refs, clean hero, storyboard)
+// Delete a saved storyboard project AND all associated Cloudflare R2 image assets
 app.delete('/api/storyboard/jobs/:jobId', requireAllowedUser, async (req, res) => {
   try {
     const jobId = String(req.params.jobId || '').trim();
     if (!/^[A-Za-z0-9_-]{6,64}$/.test(jobId)) {
       return res.status(400).json({ error: 'Invalid job ID.' });
     }
-    const jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
-    const snap = await withTimeout(
-      jobRef.get(),
+    const data = await withTimeout(
+      db.getStoryboardJob(jobId),
       15_000,
-      'Delete timed out — the database may have hit its daily free quota.'
+      'Delete timed out while checking project.'
     );
-    if (!snap.exists) {
+    if (!data) {
       return res.status(404).json({ error: 'Project not found.' });
     }
-    const data = snap.data() || {};
     if (data.ownerEmail !== req.studioAuth.email) {
       return res.status(403).json({ error: 'Access denied.' });
     }
     const deletedAssetDocs = await withTimeout(
       (async () => {
-        const count = await deleteAssetsSubcollection(jobRef);
-        await jobRef.delete();
+        const count = await deleteAssetsSubcollection(`jobs/${jobId}`);
+        await db.deleteStoryboardJob(jobId);
         return count;
       })(),
       15_000,
-      'Delete timed out — the database may have hit its daily free quota.'
+      'Delete timed out while removing project.'
     );
     evictCachedImagesByPrefix(`job:${jobId}:`);
     invalidateUserJobsCache(req.studioAuth.email);
@@ -1844,15 +1795,12 @@ app.delete('/api/storyboard/jobs/:jobId', requireAllowedUser, async (req, res) =
     });
   } catch (err) {
     console.error('Delete storyboard job error:', err);
-    if (isFirestoreQuotaError(err)) {
-      return res.status(503).json({ error: 'Daily free-tier database quota reached. Try again after the daily reset.' });
-    }
     return res.status(err.status || 500).json({ error: err.message || 'Failed to delete project.' });
   }
 });
 
 app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
-  let jobRef = null;
+  let activeJobId = null;
   try {
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey) {
@@ -1894,16 +1842,14 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
       if (!/^[A-Za-z0-9_-]{6,64}$/.test(requestedSceneId)) {
         return res.status(400).json({ error: 'Invalid scene ID.' });
       }
-      const sceneRef = adminDb.collection('saved_scenes').doc(requestedSceneId);
-      const sceneSnap = await sceneRef.get();
-      if (!sceneSnap.exists) {
+      const sceneData = await db.getSavedScene(requestedSceneId);
+      if (!sceneData) {
         return res.status(404).json({ error: 'Selected background scene was not found.' });
       }
-      const sceneData = sceneSnap.data() || {};
       if (sceneData.ownerEmail !== ownerEmail) {
         return res.status(403).json({ error: 'Access denied to selected scene.' });
       }
-      const sceneAsset = await loadStoryboardAsset(sceneRef, 'clean', sceneData.cleanChunks || 1);
+      const sceneAsset = await loadStoryboardAsset(`scenes/${requestedSceneId}`, 'clean');
       if (!sceneAsset) {
         return res.status(404).json({ error: 'Selected scene image data is missing.' });
       }
@@ -1928,10 +1874,8 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
     let isOverridingExisting = false;
 
     if (requestedJobId && /^[A-Za-z0-9_-]{6,64}$/.test(requestedJobId)) {
-      const candidateRef = adminDb.collection('storyboard_jobs').doc(requestedJobId);
-      const candidateSnap = await candidateRef.get();
-      if (candidateSnap.exists) {
-        const existingData = candidateSnap.data() || {};
+      const existingData = await db.getStoryboardJob(requestedJobId);
+      if (existingData) {
         if (existingData.ownerEmail !== ownerEmail) {
           return res.status(403).json({ error: 'Access denied to update this project.' });
         }
@@ -1941,17 +1885,18 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
       }
     }
 
-    jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
+    activeJobId = jobId;
+    const jobR2Prefix = `jobs/${jobId}`;
 
-    // Clear stale chunked assets when overriding an existing project so zero orphaned chunks remain
+    // Clear stale R2 objects when overriding an existing project so zero orphaned files remain
     if (isOverridingExisting) {
-      await deleteAssetsSubcollection(jobRef);
+      await deleteAssetsSubcollection(jobR2Prefix);
     }
 
     const savedReferencesMeta = [];
     for (let i = 0; i < refs.length; i += 1) {
       const r = refs[i];
-      const chunks = await saveStoryboardAsset(jobRef, `ref_${i}`, r.mimeType, r.base64);
+      const chunks = await saveStoryboardAsset(jobR2Prefix, `ref_${i}`, r.mimeType, r.base64);
       savedReferencesMeta.push({
         index: i,
         kind: r.kind === 'thumbnail' ? 'thumbnail' : 'upload',
@@ -1965,13 +1910,13 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
     let cleanSceneChunks = 0;
     let cleanScenePart = null;
     if (loadedScene) {
-      cleanSceneChunks = await saveStoryboardAsset(jobRef, 'scene', loadedScene.mimeType, loadedScene.base64);
+      cleanSceneChunks = await saveStoryboardAsset(jobR2Prefix, 'scene', loadedScene.mimeType, loadedScene.base64);
       cleanScenePart = {
         inlineData: { mimeType: loadedScene.mimeType, data: loadedScene.base64 },
       };
     }
 
-    await jobRef.set({
+    await db.upsertStoryboardJob(jobId, {
       jobId,
       ownerEmail,
       productSlug: productSlug || 'custom',
@@ -2177,7 +2122,7 @@ Return STRICT JSON matching this exact schema:
     let heroWarning = null;
 
     if (generateCleanHero) {
-      await jobRef.update({
+      await db.patchStoryboardJob(jobId, {
         step: 'generating_hero',
         stepMessage: cleanScenePart
           ? 'Step 2/3: Placing clean 9:16 product thumbnail into your scene...'
@@ -2227,12 +2172,12 @@ Return STRICT JSON matching this exact schema:
         }
       }
       if (cleanHeroBase64) {
-        cleanHeroChunks = await saveStoryboardAsset(jobRef, 'hero', cleanHeroMimeType, cleanHeroBase64);
+        cleanHeroChunks = await saveStoryboardAsset(jobR2Prefix, 'hero', cleanHeroMimeType, cleanHeroBase64);
       }
     }
 
-    // Step 3: Generate the 2:3 Product Storyboard Sheet anchored to Clean Hero + Clean Background Scene + Product Refs
-    await jobRef.update({
+    // Step 3: Generate the Product Storyboard Sheet anchored to Clean Hero + Clean Background Scene + Product Refs
+    await db.patchStoryboardJob(jobId, {
       step: 'generating_storyboard',
       stepMessage: `Step ${generateCleanHero ? '3/3' : '2/2'}: Rendering ${sceneCount}-scene Product Storyboard...`,
       productName: resolvedProductName,
@@ -2313,7 +2258,7 @@ Ultra-clean vertical portrait commercial agency storyboard layout, ONLY ${sceneC
     }
 
     if (storyboardBase64) {
-      storyboardChunks = await saveStoryboardAsset(jobRef, 'storyboard', storyboardMimeType, storyboardBase64);
+      storyboardChunks = await saveStoryboardAsset(jobR2Prefix, 'storyboard', storyboardMimeType, storyboardBase64);
     }
 
     const warnings = [];
@@ -2371,7 +2316,7 @@ Ultra-clean vertical portrait commercial agency storyboard layout, ONLY ${sceneC
       generatedAt: finishedAt,
     };
 
-    await jobRef.set(finalDoc, { merge: true });
+    await db.upsertStoryboardJob(jobId, finalDoc);
     evictCachedImagesByPrefix(`job:${jobId}:`);
     invalidateUserJobsCache(ownerEmail);
 
@@ -2381,9 +2326,9 @@ Ultra-clean vertical portrait commercial agency storyboard layout, ONLY ${sceneC
     return res.json(serializeStoryboardJob(finalDoc));
   } catch (err) {
     console.error('Storyboard generate error:', err);
-    if (jobRef) {
+    if (activeJobId) {
       try {
-        await jobRef.update({
+        await db.patchStoryboardJob(activeJobId, {
           status: 'failed',
           step: 'failed',
           stepMessage: 'Failed',
@@ -2406,7 +2351,7 @@ Ultra-clean vertical portrait commercial agency storyboard layout, ONLY ${sceneC
 
 // Surgical in-place adjustment of an existing generated project based on user feedback
 app.post('/api/storyboard/jobs/:jobId/adjust', requireAllowedUser, async (req, res) => {
-  let jobRef = null;
+  let activeJobId = null;
   let hadCompletedProject = false;
   try {
     const apiKey = process.env.GEMINI_API_KEY;
@@ -2427,13 +2372,10 @@ app.post('/api/storyboard/jobs/:jobId/adjust', requireAllowedUser, async (req, r
       return res.status(400).json({ error: 'Please describe what you want to adjust.' });
     }
 
-    jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
-    const snap = await jobRef.get();
-    if (!snap.exists) {
+    const existing = await db.getStoryboardJob(jobId);
+    if (!existing) {
       return res.status(404).json({ error: 'Project not found.' });
     }
-
-    const existing = snap.data() || {};
     if (existing.ownerEmail !== ownerEmail) {
       return res.status(403).json({ error: 'Access denied to adjust this project.' });
     }
@@ -2443,6 +2385,8 @@ app.post('/api/storyboard/jobs/:jobId/adjust', requireAllowedUser, async (req, r
         return res.status(409).json({ error: 'This project is already updating. Please wait a moment.' });
       }
     }
+    activeJobId = jobId;
+    const jobR2Prefix = `jobs/${jobId}`;
     hadCompletedProject = existing.status === 'completed';
 
     const sceneCount = ALLOWED_SCENE_COUNTS.has(Number(existing.sceneCount))
@@ -2476,7 +2420,7 @@ app.post('/api/storyboard/jobs/:jobId/adjust', requireAllowedUser, async (req, r
     for (let i = 0; i < refMetas.length; i += 1) {
       const rm = refMetas[i] || {};
       const idx = typeof rm.index === 'number' ? rm.index : i;
-      const asset = await loadStoryboardAsset(jobRef, `ref_${idx}`, rm.chunks);
+      const asset = await loadStoryboardAsset(jobR2Prefix, `ref_${idx}`);
       if (asset) {
         refImageParts.push({
           inlineData: { mimeType: asset.mimeType || rm.mimeType || 'image/jpeg', data: asset.buffer.toString('base64') },
@@ -2486,15 +2430,15 @@ app.post('/api/storyboard/jobs/:jobId/adjust', requireAllowedUser, async (req, r
 
     let existingHeroAsset = null;
     if (existing.hasCleanHero) {
-      existingHeroAsset = await loadStoryboardAsset(jobRef, 'hero', existing.cleanHeroChunks);
+      existingHeroAsset = await loadStoryboardAsset(jobR2Prefix, 'hero');
     }
     let existingSceneAsset = null;
     if (existing.hasCleanScene) {
-      existingSceneAsset = await loadStoryboardAsset(jobRef, 'scene', existing.cleanSceneChunks);
+      existingSceneAsset = await loadStoryboardAsset(jobR2Prefix, 'scene');
     }
     let existingStoryboardAsset = null;
     if (existing.hasStoryboard) {
-      existingStoryboardAsset = await loadStoryboardAsset(jobRef, 'storyboard', existing.storyboardChunks);
+      existingStoryboardAsset = await loadStoryboardAsset(jobR2Prefix, 'storyboard');
     }
 
     const existingHeroPart = existingHeroAsset
@@ -2512,7 +2456,7 @@ app.post('/api/storyboard/jobs/:jobId/adjust', requireAllowedUser, async (req, r
         }
       : null;
 
-    await jobRef.update({
+    await db.patchStoryboardJob(jobId, {
       status: 'generating',
       step: 'adjusting',
       stepMessage: 'Step 1: Reading your adjustment & inspecting current visuals...',
@@ -2722,7 +2666,7 @@ Return STRICT JSON ONLY (no markdown fences) matching this exact schema:
 
     if (updateHero) {
       currentStep += 1;
-      await jobRef.update({
+      await db.patchStoryboardJob(jobId, {
         step: 'generating_hero',
         stepMessage: `Step ${currentStep}/${totalSteps}: Updating Clean 9:16 Thumbnail...`,
         scenes: normalizedScenes,
@@ -2776,7 +2720,7 @@ Return STRICT JSON ONLY (no markdown fences) matching this exact schema:
 
       if (newHeroBase64) {
         cleanHeroChunks = await replaceStoryboardAsset(
-          jobRef,
+          jobR2Prefix,
           'hero',
           cleanHeroChunks,
           newHeroMimeType,
@@ -2827,7 +2771,7 @@ Ultra-clean vertical portrait commercial agency storyboard layout, ONLY ${sceneC
 
     if (updateStoryboard) {
       currentStep += 1;
-      await jobRef.update({
+      await db.patchStoryboardJob(jobId, {
         step: 'generating_storyboard',
         stepMessage: `Step ${currentStep}/${totalSteps}: Updating Portrait Storyboard...`,
         scenes: normalizedScenes,
@@ -2879,7 +2823,7 @@ Ultra-clean vertical portrait commercial agency storyboard layout, ONLY ${sceneC
 
       if (newStoryboardBase64) {
         storyboardChunks = await replaceStoryboardAsset(
-          jobRef,
+          jobR2Prefix,
           'storyboard',
           storyboardChunks,
           newStoryboardMimeType,
@@ -2938,7 +2882,7 @@ Ultra-clean vertical portrait commercial agency storyboard layout, ONLY ${sceneC
       generatedAt: finishedAt,
     };
 
-    await jobRef.set(updatedDoc, { merge: true });
+    await db.upsertStoryboardJob(jobId, updatedDoc);
     if (updateHero) evictCachedImagesByPrefix(`job:${jobId}:hero`);
     if (updateStoryboard) evictCachedImagesByPrefix(`job:${jobId}:storyboard`);
     invalidateUserJobsCache(ownerEmail);
@@ -2949,11 +2893,10 @@ Ultra-clean vertical portrait commercial agency storyboard layout, ONLY ${sceneC
     return res.json(serializeStoryboardJob(updatedDoc));
   } catch (err) {
     console.error('Storyboard adjust error:', err);
-    if (jobRef) {
+    if (activeJobId) {
       try {
         if (hadCompletedProject) {
-          // Restore previous completed project intact with a warning instead of losing existing images
-          await jobRef.update({
+          await db.patchStoryboardJob(activeJobId, {
             status: 'completed',
             step: 'completed',
             stepMessage: 'Done',
@@ -2962,7 +2905,7 @@ Ultra-clean vertical portrait commercial agency storyboard layout, ONLY ${sceneC
             updatedAt: new Date().toISOString(),
           });
         } else {
-          await jobRef.update({
+          await db.patchStoryboardJob(activeJobId, {
             status: 'failed',
             step: 'failed',
             stepMessage: 'Failed',
