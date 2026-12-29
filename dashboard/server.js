@@ -61,7 +61,7 @@ const MAX_STREAM_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB (well under Cloud Run's
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '15mb' }));
 
 // ---- Single Source of Truth Allowlist (Firestore: /allowed_users/<lowercase_email>) ----
 
@@ -897,6 +897,364 @@ app.post('/api/tiktok/upload-draft', async (req, res) => {
   } catch (err) {
     console.error('Upload draft error:', err);
     return res.status(err.status || 500).json({ error: err.message || 'Upload failed.' });
+  }
+});
+
+// ---- Brand Shoot Storyboard & Google Flow Prompt Generator ----
+
+const ALLOWED_SCENE_COUNTS = new Set([1, 2, 3, 4, 6]);
+const ALLOWED_DURATIONS = new Set([4, 6, 8, 10, 15]);
+const SETTING_PRESETS = {
+  match_thumbnail:
+    'Match the exact lighting, color palette, surface texture, and background atmosphere of the primary reference image consistently across every panel.',
+  cozy_desk:
+    'Cohesive warm moody walnut-and-amber-lamp desk studio aesthetic on a dark gray felt desk mat with a softly blurred glowing warm desk lamp, mini plant, and dark monitor behind.',
+  sunlit_cafe:
+    'Warm sunlit minimalist café setting on a natural oak wood table with soft golden morning window light rays across the wood grain and creamy bokeh greenery behind.',
+  minimalist_counter:
+    'Bright clean minimalist lifestyle setting on a warm-white matte travertine stone kitchen counter bathed in soft crisp morning window daylight with airy bokeh cabinetry behind.',
+};
+
+function formatStoryboardTimestamp(sec) {
+  const rounded = Math.round(sec * 10) / 10;
+  const whole = Math.floor(rounded);
+  const frac = Math.round((rounded - whole) * 10);
+  const secStr = String(whole).padStart(2, '0');
+  return frac === 0 ? `0:${secStr}` : `0:${secStr}.${frac}`;
+}
+
+function buildEvenSceneWindows(sceneCount, durationSec) {
+  const windows = [];
+  const step = durationSec / sceneCount;
+  for (let i = 0; i < sceneCount; i += 1) {
+    const start = i === 0 ? 0 : Math.round(i * step * 10) / 10;
+    const end = i === sceneCount - 1 ? durationSec : Math.round((i + 1) * step * 10) / 10;
+    windows.push({
+      number: String(i + 1).padStart(2, '0'),
+      startSec: start,
+      endSec: end,
+      labelRange: `${formatStoryboardTimestamp(start)} - ${formatStoryboardTimestamp(end)}`,
+      flowRange: `00:${String(Math.floor(start)).padStart(2, '0')}${start % 1 ? `.${Math.round((start % 1) * 10)}` : ''}-00:${String(Math.floor(end)).padStart(2, '0')}${end % 1 ? `.${Math.round((end % 1) * 10)}` : ''}`,
+    });
+  }
+  return windows;
+}
+
+function describeGridLayout(sceneCount) {
+  if (sceneCount === 1) {
+    return 'EXACTLY 1 large centered hero storyboard panel with clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath the photo';
+  }
+  if (sceneCount === 2) {
+    return 'EXACTLY 2 large crisp horizontal-rectangular panels stacked cleanly in 1 single vertical column (numbered 01 and 02 with timestamps in the top-left of each panel, and concise clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath each photo)';
+  }
+  if (sceneCount === 3) {
+    return 'EXACTLY 3 large crisp horizontal-rectangular panels stacked cleanly in 1 single vertical column (numbered 01, 02, 03 with timestamps in the top-left of each panel, and concise clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath each photo)';
+  }
+  if (sceneCount === 4) {
+    return 'EXACTLY 4 crisp numbered rectangular panels in a balanced 2-column by 2-row grid (numbered 01 through 04 with timestamps in the top-left of each panel, and concise clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath each photo)';
+  }
+  return 'EXACTLY 6 crisp numbered rectangular panels in a clean 2-column by 3-row grid (numbered 01 through 06 with timestamps in the top-left of each panel, and concise clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath each photo)';
+}
+
+function loadReferenceImages(rawRefs) {
+  if (!Array.isArray(rawRefs) || rawRefs.length === 0) {
+    const err = new Error('Select at least 1 reference thumbnail or image.');
+    err.status = 400;
+    throw err;
+  }
+  if (rawRefs.length > 3) {
+    const err = new Error('You can attach up to 3 reference images maximum.');
+    err.status = 400;
+    throw err;
+  }
+  const loaded = [];
+  for (let i = 0; i < rawRefs.length; i += 1) {
+    const item = rawRefs[i] || {};
+    if (item.kind === 'thumbnail') {
+      const slug = String(item.slug || '').trim();
+      const filename = String(item.filename || '').trim();
+      if (!/^[a-z0-9_-]+$/.test(slug) || !/^[A-Za-z0-9_.-]+\.(jpg|jpeg|png|webp)$/i.test(filename)) {
+        const err = new Error(`Invalid thumbnail reference at slot ${i + 1}.`);
+        err.status = 400;
+        throw err;
+      }
+      const filePath = path.join(__dirname, 'public', 'media', 'thumbnails', slug, filename);
+      if (!fs.existsSync(filePath)) {
+        const err = new Error(`Thumbnail file not found: ${filename}`);
+        err.status = 404;
+        throw err;
+      }
+      const buf = fs.readFileSync(filePath);
+      const ext = path.extname(filename).toLowerCase();
+      const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+      loaded.push({
+        label: String(item.label || filename),
+        filename,
+        mimeType,
+        base64: buf.toString('base64'),
+      });
+    } else if (item.kind === 'upload') {
+      const mimeType = String(item.mimeType || 'image/jpeg').toLowerCase();
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) {
+        const err = new Error(`Unsupported upload image type: ${mimeType}`);
+        err.status = 400;
+        throw err;
+      }
+      const b64 = String(item.base64 || '').replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '').trim();
+      if (!b64 || b64.length > 8 * 1024 * 1024) {
+        const err = new Error(`Uploaded image ${i + 1} is empty or too large (max ~5 MB each).`);
+        err.status = 400;
+        throw err;
+      }
+      loaded.push({
+        label: String(item.filename || `Upload ${i + 1}`),
+        filename: String(item.filename || `upload_${i + 1}.jpg`),
+        mimeType,
+        base64: b64,
+      });
+    } else {
+      const err = new Error(`Unknown reference image kind at slot ${i + 1}.`);
+      err.status = 400;
+      throw err;
+    }
+  }
+  return loaded;
+}
+
+async function callGeminiGenerateContent(apiKey, model, payload, timeoutMs = 60_000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const text = await resp.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+    if (!resp.ok) {
+      const msg = json?.error?.message || `Gemini HTTP ${resp.status}`;
+      const err = new Error(msg);
+      err.status = resp.status;
+      throw err;
+    }
+    return json;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
+  try {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      return res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server yet.',
+      });
+    }
+
+    const productName = String(req.body?.productName || 'Product').trim().slice(0, 120) || 'Product';
+    const sceneCount = Number(req.body?.sceneCount ?? 3);
+    const durationSec = Number(req.body?.durationSec ?? 8);
+    const settingKey = String(req.body?.setting || 'match_thumbnail');
+    const customNotes = String(req.body?.notes || '').trim().slice(0, 400);
+
+    if (!ALLOWED_SCENE_COUNTS.has(sceneCount)) {
+      return res.status(400).json({ error: 'Scene count must be one of 1, 2, 3, 4, or 6.' });
+    }
+    if (!ALLOWED_DURATIONS.has(durationSec)) {
+      return res.status(400).json({ error: 'Duration must be one of 4s, 6s, 8s, 10s, or 15s.' });
+    }
+
+    const refs = loadReferenceImages(req.body?.references);
+    const windows = buildEvenSceneWindows(sceneCount, durationSec);
+    const settingInstruction = SETTING_PRESETS[settingKey] || SETTING_PRESETS.match_thumbnail;
+
+    const refImageParts = refs.map((r) => ({
+      inlineData: { mimeType: r.mimeType, data: r.base64 },
+    }));
+
+    // Step 1: Vision-grounded Scene Planner + Google Flow Gimbal Prompt
+    const plannerInstruction = `You are an elite commercial product video director creating a Brand Shoot Storyboard and Google Flow (Veo 3.1 Lite / Ingredients to Video) animation prompt.
+Inspect the attached ${refs.length} product reference image(s) for "${productName}" carefully.
+
+STRICT RULES (NEVER VIOLATE):
+1. EXACT SCENE COUNT: Design EXACTLY ${sceneCount} distinct, visually non-repetitive scenes fitting a ${durationSec}-second 9:16 vertical commercial video with these exact timestamps:
+${windows.map((w) => `   - Scene ${w.number}: ${w.labelRange} (Flow timestamp [${w.flowRange}])`).join('\n')}
+2. 1:1 PRODUCT FIDELITY: Describe the EXACT real product visible in the reference image(s) — exact colors, materials, textures, brand logo spelling/casing, hardware, clasps, straps, or lid/straw details. NEVER invent fake accessories or features not visible in the references. If a scene shows an unscrewed lid/cap separate from the main body, explicitly note that the handle/lid belongs ONLY on the lid piece (ZERO duplicate handles or parts).
+3. AVOID MORPH TRAPS: Do NOT put a folded-handle shot next to a raised-handle shot if it risks AI rendering two handles at once, unless a separate reference image clearly isolates it. Keep every object physically solid and grounded.
+4. ZERO CAMERA SHAKE (3-AXIS GIMBAL ONLY): NEVER use the word "handheld" or complex 360 orbits. Every camera move must specify calm, slow, constant-speed 3-axis motorized gimbal motion on ONE clean axis per scene (slow steady forward gimbal push-in, silky-smooth horizontal gimbal glide, ultra-slow steady upward gimbal tilt, or calm slow gimbal pull-back), locked level horizon, zero jitter, zero zooming in-and-out pumping.
+5. CLEAN HARD CUTS ONLY: Transitions between scenes MUST be "Clean hard cut" (and "Hold final frame" on the final scene). NEVER use whip pans, flash transitions, or mirror effects.
+6. SETTING & LIGHTING: ${settingInstruction}
+7. BREATHING ROOM: Every scene frames the product cleanly with comfortable space on left and right edges (never suffocating or cropped off-frame, except deliberate macro detail shots).
+${customNotes ? `8. USER DIRECTION: ${customNotes}` : ''}
+
+Return STRICT JSON matching this exact schema:
+{
+  "productTitle": "SHORT UPPERCASE PRODUCT TITLE (2-5 words)",
+  "productIdentity": "Concise 1-sentence exact visual spec of the product from the reference image(s), including exact color, finish, hardware, and exact logo spelling if visible",
+  "settingSummary": "Concise 1-sentence cohesive environment & lighting description matching all scenes",
+  "scenes": [
+    {
+      "number": "01",
+      "timestamp": "0:00 - 0:02.7",
+      "flowRange": "00:00-00:02.7",
+      "title": "SHORT UPPERCASE SCENE TITLE (2-4 words)",
+      "visualDescription": "Detailed photorealistic still-frame description for the storyboard artist showing exact framing, product placement, lighting, shadows, and strict 1:1 product details (no hands unless visible in references)",
+      "shot": "e.g. Medium wide / Tight macro / Feature 3/4 view",
+      "angle": "e.g. Eye-level / 45-deg close-up / Slightly elevated POV",
+      "action": "Short 3-axis gimbal motion note (5-10 words)",
+      "transition": "Clean hard cut (or Hold final frame for last scene)",
+      "flowScenePrompt": "1-2 sentences describing the exact calm 3-axis gimbal movement and what stays sharp/unchanged during this shot"
+    }
+  ]
+}`;
+
+    const plannerModels = ['gemini-2.5-flash', 'gemini-3.5-flash'];
+    let plan = null;
+    let plannerErr = null;
+    for (const pm of plannerModels) {
+      try {
+        const planResp = await callGeminiGenerateContent(
+          apiKey,
+          pm,
+          {
+            contents: [{ parts: [...refImageParts, { text: plannerInstruction }] }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature: 0.4,
+            },
+          },
+          45_000
+        );
+        const rawText = (planResp?.candidates?.[0]?.content?.parts || [])
+          .map((p) => p.text || '')
+          .join('')
+          .trim();
+        const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+        plan = JSON.parse(cleaned);
+        if (plan && Array.isArray(plan.scenes) && plan.scenes.length > 0) {
+          break;
+        }
+      } catch (err) {
+        plannerErr = err;
+      }
+    }
+
+    if (!plan || !Array.isArray(plan.scenes) || plan.scenes.length === 0) {
+      throw plannerErr || new Error('Gemini planner did not return a valid storyboard plan.');
+    }
+
+    // Normalize scenes to match exact requested sceneCount and computed timestamps
+    const normalizedScenes = windows.map((w, idx) => {
+      const src = plan.scenes[idx] || plan.scenes[plan.scenes.length - 1] || {};
+      const isLast = idx === windows.length - 1;
+      return {
+        number: w.number,
+        timestamp: w.labelRange,
+        flowRange: w.flowRange,
+        title: String(src.title || `SCENE ${w.number}`).toUpperCase().slice(0, 40),
+        visualDescription: String(src.visualDescription || `Clean photorealistic hero view of ${productName}.`),
+        shot: String(src.shot || (idx === 0 ? 'Medium wide' : 'Close-up detail')),
+        angle: String(src.angle || 'Eye-level'),
+        action: String(src.action || 'Slow steady 3-axis gimbal glide').replace(/handheld/gi, '3-axis gimbal'),
+        transition: isLast ? 'Hold final frame' : 'Clean hard cut',
+        flowScenePrompt: String(src.flowScenePrompt || src.action || 'Calm, slow steady 3-axis gimbal movement keeping the product completely sharp and unchanged.').replace(/handheld/gi, '3-axis gimbal'),
+      };
+    });
+
+    const productTitle = String(plan.productTitle || productName).toUpperCase().slice(0, 48);
+    const productIdentity = String(plan.productIdentity || productName).trim();
+    const settingSummary = String(plan.settingSummary || settingInstruction).trim();
+
+    // Build the exact tightened Google Flow prompt (proven rules)
+    const sequenceChain = normalizedScenes.map((s) => s.number).join(' -> ');
+    const flowLines = normalizedScenes.map((s, idx) => {
+      const prefix = idx === 0 ? `Scene ${s.number}:` : `CLEAN HARD CUT to Scene ${s.number}:`;
+      return `- [${s.flowRange}] ${prefix} ${s.flowScenePrompt}`;
+    });
+    const flowPrompt = [
+      `Produce a continuous full-screen 9:16 commercial product video containing ONLY the exact ${sceneCount} scene${sceneCount === 1 ? '' : 's'} shown in the attached Brand Shoot Storyboard in strict chronological order (${sequenceChain}). Do NOT invent any extra scenes, do NOT add whip transitions or mirror effects, and NEVER show storyboard borders, grid lines, or text. Filmed on a heavy professional 3-axis motorized gimbal with calm, slow, constant-speed motion, locked level horizon, zero camera shake, and zero zooming in-and-out pumping. Keep the exact product (${productIdentity}) and setting (${settingSummary}) 100% accurate and consistent across every shot:`,
+      ...flowLines,
+    ].join('\n');
+
+    // Build the exact Brand Shoot Storyboard Sheet image prompt
+    const panelSpecs = normalizedScenes
+      .map(
+        (s) =>
+          `Panel ${s.number} (${s.number} | ${s.timestamp} | ${s.title}): ${s.visualDescription} Notes: SHOT: ${s.shot} | ANGLE: ${s.angle} | ACTION: ${s.action} | TRANSITION: ${s.transition}.`
+      )
+      .join('\n');
+
+    const storyboardPrompt = `A sleek, ultra-clean commercial production sheet titled at the top in crisp refined typography: 'BRAND SHOOT STORYBOARD' with subtitle '${productTitle}' on the left and '${sceneCount} ${sceneCount === 1 ? 'SCENE' : 'SCENES'} | 9:16 RATIO | ${durationSec} SECONDS' on the right, on a clean dark charcoal-black matte background. Arrange ${describeGridLayout(sceneCount)}. Every panel features the EXACT product from the attached reference image(s) (${productIdentity}) with strict 1:1 fidelity and zero hallucinated parts, in a cohesive environment (${settingSummary}):
+${panelSpecs}
+Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${sceneCount === 1 ? '' : 's'} total, photorealistic photography inside every panel, comfortable breathing room around the product, legible clean minimalist English typography, zero typos, zero extra panels, zero watermarks.`;
+
+    // Step 2: Generate the 2:3 Brand Shoot Storyboard Sheet Image with Nano Banana 3
+    const imageModels = ['gemini-nano-banana-3', 'gemini-3.1-flash-lite-image', 'gemini-2.5-flash-image'];
+    let storyboardImageDataUrl = null;
+    let storyboardMimeType = 'image/jpeg';
+    let storyboardModel = null;
+    let imageWarning = null;
+
+    for (const imModel of imageModels) {
+      try {
+        const imgResp = await callGeminiGenerateContent(
+          apiKey,
+          imModel,
+          {
+            contents: [{ parts: [...refImageParts, { text: storyboardPrompt }] }],
+            generationConfig: {
+              responseModalities: ['IMAGE', 'TEXT'],
+              imageConfig: { aspectRatio: '2:3' },
+            },
+          },
+          90_000
+        );
+        const parts = imgResp?.candidates?.[0]?.content?.parts || [];
+        const imgPart = parts.find((p) => p.inlineData && p.inlineData.data);
+        if (imgPart) {
+          storyboardMimeType = imgPart.inlineData.mimeType || 'image/jpeg';
+          storyboardImageDataUrl = `data:${storyboardMimeType};base64,${imgPart.inlineData.data}`;
+          storyboardModel = imModel;
+          break;
+        }
+      } catch (err) {
+        console.warn(`Storyboard image generation failed on ${imModel}:`, err.message);
+        imageWarning = err.message || 'Image generation failed.';
+      }
+    }
+
+    return res.json({
+      ok: true,
+      productName,
+      productTitle,
+      sceneCount,
+      durationSec,
+      setting: settingKey,
+      scenes: normalizedScenes,
+      flowPrompt,
+      storyboardPrompt,
+      storyboardImageDataUrl,
+      storyboardMimeType,
+      storyboardModel,
+      warning: storyboardImageDataUrl
+        ? null
+        : `Could not generate storyboard image directly (${imageWarning || 'quota/model error'}). You can still copy the Storyboard Prompt and Flow Prompt below.`,
+      generatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error('Storyboard generate error:', err);
+    return res.status(err.status || 500).json({
+      error: err.message || 'Failed to generate storyboard and prompt.',
+    });
   }
 });
 

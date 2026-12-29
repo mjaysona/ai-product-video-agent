@@ -119,3 +119,63 @@ export interface FirebaseAppletConfig {
   appId: string;
   firestoreDatabaseId: string;
 }
+
+export type StoryboardSettingKey =
+  | 'match_thumbnail'
+  | 'cozy_desk'
+  | 'sunlit_cafe'
+  | 'minimalist_counter';
+
+export type StoryboardReferencePayload =
+  | {
+      kind: 'thumbnail';
+      slug: string;
+      filename: string;
+      label?: string;
+    }
+  | {
+      kind: 'upload';
+      mimeType: string;
+      base64: string;
+      filename?: string;
+    };
+
+export interface StoryboardSceneItem {
+  number: string;
+  timestamp: string;
+  flowRange: string;
+  title: string;
+  visualDescription: string;
+  shot: string;
+  angle: string;
+  action: string;
+  transition: string;
+  flowScenePrompt: string;
+}
+
+export interface StoryboardGenerateRequest {
+  productName: string;
+  sceneCount: number;
+  durationSec: number;
+  setting: StoryboardSettingKey;
+  notes?: string;
+  references: StoryboardReferencePayload[];
+}
+
+export interface StoryboardGenerateResponse {
+  ok: boolean;
+  productName: string;
+  productTitle: string;
+  sceneCount: number;
+  durationSec: number;
+  setting: StoryboardSettingKey;
+  scenes: StoryboardSceneItem[];
+  flowPrompt: string;
+  storyboardPrompt: string;
+  storyboardImageDataUrl: string | null;
+  storyboardMimeType: string;
+  storyboardModel: string | null;
+  warning: string | null;
+  generatedAt: string;
+}
+

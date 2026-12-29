@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/Button';
 import { useStudio } from '@/context/StudioContext';
 import { BoardPage } from '@/pages/BoardPage';
 import { EditorPage } from '@/pages/EditorPage';
+import { AnimatePage } from '@/pages/AnimatePage';
 
 export interface BoardSearch {
   product?: string;
@@ -22,6 +23,11 @@ export interface BoardSearch {
 export interface EditorSearch {
   product?: string;
   video?: string;
+}
+
+export interface AnimateSearch {
+  product?: string;
+  thumb?: string;
 }
 
 function RootLayout() {
@@ -182,7 +188,17 @@ const editorRoute = createRoute({
   component: EditorPage,
 });
 
-const routeTree = rootRoute.addChildren([boardRoute, editorRoute]);
+const animateRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/animate',
+  validateSearch: (search: Record<string, unknown>): AnimateSearch => ({
+    product: typeof search.product === 'string' && search.product ? search.product : undefined,
+    thumb: typeof search.thumb === 'string' && search.thumb ? search.thumb : undefined,
+  }),
+  component: AnimatePage,
+});
+
+const routeTree = rootRoute.addChildren([boardRoute, editorRoute, animateRoute]);
 
 export const router = createRouter({
   routeTree,

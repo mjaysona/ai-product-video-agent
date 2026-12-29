@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useRouterState } from '@tanstack/react-router';
-import { Clapperboard, ExternalLink, LayoutGrid, LogIn, LogOut, Sparkles } from 'lucide-react';
+import { Clapperboard, ExternalLink, LayoutGrid, LogIn, LogOut, Sparkles, Wand2 } from 'lucide-react';
 import { useStudio } from '@/context/StudioContext';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils';
@@ -11,6 +11,7 @@ export function TopNav() {
 
   const isBoard = pathname === '/' || pathname === '';
   const isEditor = pathname.startsWith('/editor');
+  const isAnimate = pathname.startsWith('/animate');
 
   const connectedCount = tiktokStatus?.connectedCount || 0;
   const totalAccounts = tiktokStatus?.totalAccounts || 3;
@@ -31,7 +32,7 @@ export function TopNav() {
                   Creator Studio
                 </h1>
                 <p className="text-[10px] text-zinc-400 leading-none">
-                  Board &amp; Timeline Editor
+                  Board · Editor · Storyboard
                 </p>
               </div>
             </Link>
@@ -61,6 +62,19 @@ export function TopNav() {
               >
                 <Clapperboard className="w-3.5 h-3.5" />
                 <span>Editor</span>
+              </Link>
+              <Link
+                to="/animate"
+                search={{ product: undefined, thumb: undefined }}
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-lg text-xs font-semibold transition-colors',
+                  isAnimate
+                    ? 'bg-amber-400 text-zinc-950 shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-100'
+                )}
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                <span>Animate</span>
               </Link>
             </nav>
           </div>

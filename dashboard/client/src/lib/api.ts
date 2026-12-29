@@ -3,6 +3,8 @@ import type {
   CatalogPreviewResponse,
   EditorPlanConfig,
   FirebaseAppletConfig,
+  StoryboardGenerateRequest,
+  StoryboardGenerateResponse,
   TikTokStatusPayload,
 } from '@/types/studio';
 
@@ -182,6 +184,31 @@ export function useConnectTikTokCodeMutation(getIdToken: () => Promise<string | 
     },
     onSuccess: (data) => {
       qc.setQueryData(['tiktok-status'], data);
+    },
+  });
+}
+
+export function useGenerateStoryboardMutation(getIdToken: () => Promise<string | null>) {
+  return useMutation({
+    mutationFn: async (input: StoryboardGenerateRequest): Promise<StoryboardGenerateResponse> => {
+      const token = await getIdToken();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+      const resp = await fetch('/api/storyboard/generate', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify(input),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || `Storyboard generation failed (HTTP ${resp.status}).`);
+      }
+      return data as StoryboardGenerateResponse;
     },
   });
 }

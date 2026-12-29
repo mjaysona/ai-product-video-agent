@@ -1,0 +1,906 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearch } from '@tanstack/react-router';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  FileText,
+  ImagePlus,
+  Loader2,
+  Sparkles,
+  Trash2,
+  Wand2,
+  ZoomIn,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { useStudio } from '@/context/StudioContext';
+import { useGenerateStoryboardMutation } from '@/lib/api';
+import { Button } from '@/components/ui/Button';
+import { Dialog, DialogContent } from '@/components/ui/Dialog';
+import { cn } from '@/lib/utils';
+import type {
+  StoryboardGenerateResponse,
+  StoryboardReferencePayload,
+  StoryboardSettingKey,
+  ThumbnailItem,
+} from '@/types/studio';
+
+interface UploadedRef {
+  id: string;
+  filename: string;
+  mimeType: string;
+  dataUrl: string;
+  base64: string;
+}
+
+type SelectedRefItem =
+  | {
+      key: string;
+      kind: 'thumbnail';
+      slug: string;
+      thumb: ThumbnailItem;
+    }
+  | {
+      key: string;
+      kind: 'upload';
+      upload: UploadedRef;
+    };
+
+const SCENE_OPTIONS = [
+  { value: 1, label: '1 scene (Single hero shot)' },
+  { value: 2, label: '2 scenes (Clean 2-beat cut)' },
+  { value: 3, label: '3 scenes (Recommended for 8s)' },
+  { value: 4, label: '4 scenes (2×2 grid)' },
+  { value: 6, label: '6 scenes (2×3 grid · best for 10–15s)' },
+];
+
+const DURATION_OPTIONS = [
+  { value: 4, label: '4 seconds' },
+  { value: 6, label: '6 seconds' },
+  { value: 8, label: '8 seconds (Recommended · Veo 3.1 Lite)' },
+  { value: 10, label: '10 seconds (Omni Flash 1.2)' },
+  { value: 15, label: '15 seconds (Extended Omni Flash)' },
+];
+
+const SETTING_OPTIONS: { value: StoryboardSettingKey; label: string }[] = [
+  { value: 'match_thumbnail', label: 'Match Thumbnail Setting (Default)' },
+  { value: 'cozy_desk', label: 'Cozy Warm Tech Desk' },
+  { value: 'sunlit_cafe', label: 'Sunlit Morning Café Table' },
+  { value: 'minimalist_counter', label: 'Bright Minimalist Daylight Counter' },
+];
+
+function triggerDataUrlDownload(dataUrl: string, filename: string) {
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function triggerTextDownload(text: string, filename: string) {
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function safeSlugName(raw: string): string {
+  return (
+    raw
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'product'
+  );
+}
+
+function readFileAsImage(file: File): Promise<UploadedRef> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const comma = dataUrl.indexOf(',');
+      const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+      const mimeType =
+        file.type === 'image/png' || file.type === 'image/webp' ? file.type : 'image/jpeg';
+      resolve({
+        id: `up_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        filename: file.name || 'reference.jpg',
+        mimeType,
+        dataUrl,
+        base64,
+      });
+    };
+    reader.onerror = () => reject(new Error('Could not read uploaded image.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function AnimatePage() {
+  const { products, loadingCatalog, getIdToken } = useStudio();
+  const search = useSearch({ from: '/animate' });
+  const navigate = useNavigate();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [selectedSlug, setSelectedSlug] = useState<string>(search.product || '');
+  const [selectedRefs, setSelectedRefs] = useState<SelectedRefItem[]>([]);
+  const [sceneCount, setSceneCount] = useState<number>(3);
+  const [durationSec, setDurationSec] = useState<number>(8);
+  const [setting, setSetting] = useState<StoryboardSettingKey>('match_thumbnail');
+  const [notes, setNotes] = useState<string>('');
+  const [result, setResult] = useState<StoryboardGenerateResponse | null>(null);
+  const [copiedFlow, setCopiedFlow] = useState<boolean>(false);
+  const [copiedBoardPrompt, setCopiedBoardPrompt] = useState<boolean>(false);
+  const [zoomOpen, setZoomOpen] = useState<boolean>(false);
+
+  const generateMutation = useGenerateStoryboardMutation(getIdToken);
+
+  const activeProduct = useMemo(() => {
+    if (!products.length) return null;
+    if (selectedSlug) {
+      const match = products.find((p) => p.slug === selectedSlug);
+      if (match) return match;
+    }
+    return products[0];
+  }, [products, selectedSlug]);
+
+  // Sync product & pre-selected thumbnail from URL search params or initial catalog load
+  useEffect(() => {
+    if (!products.length) return;
+    const targetSlug = search.product || selectedSlug || products[0].slug;
+    const prod = products.find((p) => p.slug === targetSlug) || products[0];
+    if (prod.slug !== selectedSlug) {
+      setSelectedSlug(prod.slug);
+    }
+
+    const thumbs = prod.thumbnails || [];
+    if (!thumbs.length) return;
+
+    if (search.thumb) {
+      const clicked = thumbs.find((t) => t.id === search.thumb);
+      if (clicked) {
+        setSelectedRefs((prev) => {
+          const targetKey = `thumb:${prod.slug}:${clicked.id}`;
+          if (prev.length > 0 && prev[0].key === targetKey) return prev;
+          const rest = prev.filter((r) => r.key !== targetKey).slice(0, 2);
+          return [{ key: targetKey, kind: 'thumbnail', slug: prod.slug, thumb: clicked }, ...rest];
+        });
+        return;
+      }
+    }
+
+    setSelectedRefs((prev) => {
+      if (prev.length > 0) return prev;
+      const first = thumbs[0];
+      return [{ key: `thumb:${prod.slug}:${first.id}`, kind: 'thumbnail', slug: prod.slug, thumb: first }];
+    });
+  }, [products, search.product, search.thumb, selectedSlug]);
+
+  const handleProductChange = (nextSlug: string) => {
+    setSelectedSlug(nextSlug);
+    const prod = products.find((p) => p.slug === nextSlug);
+    const firstThumb = prod?.thumbnails?.[0];
+    setSelectedRefs(
+      firstThumb && prod
+        ? [{ key: `thumb:${prod.slug}:${firstThumb.id}`, kind: 'thumbnail', slug: prod.slug, thumb: firstThumb }]
+        : []
+    );
+    setResult(null);
+    void navigate({
+      to: '/animate',
+      search: { product: nextSlug, thumb: firstThumb?.id },
+      replace: true,
+    });
+  };
+
+  const toggleThumbnailRef = (thumb: ThumbnailItem) => {
+    if (!activeProduct) return;
+    const key = `thumb:${activeProduct.slug}:${thumb.id}`;
+    setSelectedRefs((prev) => {
+      const exists = prev.some((r) => r.key === key);
+      if (exists) {
+        return prev.filter((r) => r.key !== key);
+      }
+      if (prev.length >= 3) {
+        toast.info('Maximum 3 reference images allowed. Remove one first.');
+        return prev;
+      }
+      return [...prev, { key, kind: 'thumbnail', slug: activeProduct.slug, thumb }];
+    });
+  };
+
+  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+
+    const remaining = Math.max(0, 3 - selectedRefs.length);
+    if (remaining === 0) {
+      toast.info('Maximum 3 reference images reached. Remove one first.');
+      return;
+    }
+
+    const toProcess = files.slice(0, remaining);
+    try {
+      const loaded = await Promise.all(
+        toProcess.map(async (f) => {
+          if (f.size > 5 * 1024 * 1024) {
+            throw new Error(`${f.name} is over 5 MB. Please choose a smaller photo.`);
+          }
+          return readFileAsImage(f);
+        })
+      );
+      setSelectedRefs((prev) => [
+        ...prev,
+        ...loaded.map((upload) => ({
+          key: `upload:${upload.id}`,
+          kind: 'upload' as const,
+          upload,
+        })),
+      ]);
+      toast.success(`Added ${loaded.length} reference image${loaded.length > 1 ? 's' : ''}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to load image.');
+    }
+  };
+
+  const removeRef = (key: string) => {
+    setSelectedRefs((prev) => prev.filter((r) => r.key !== key));
+  };
+
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRefs.length) {
+      toast.error('Please select at least 1 reference thumbnail or upload an image.');
+      return;
+    }
+    const payloadRefs: StoryboardReferencePayload[] = selectedRefs.map((item) => {
+      if (item.kind === 'thumbnail') {
+        return {
+          kind: 'thumbnail',
+          slug: item.slug,
+          filename: item.thumb.filename,
+          label: item.thumb.filename,
+        };
+      }
+      return {
+        kind: 'upload',
+        mimeType: item.upload.mimeType,
+        base64: item.upload.base64,
+        filename: item.upload.filename,
+      };
+    });
+
+    try {
+      const data = await generateMutation.mutateAsync({
+        productName: activeProduct?.name || 'Product',
+        sceneCount,
+        durationSec,
+        setting,
+        notes: notes.trim() || undefined,
+        references: payloadRefs,
+      });
+      setResult(data);
+      if (data.warning) {
+        toast.warning(data.warning);
+      } else {
+        toast.success(`Generated ${data.sceneCount}-scene storyboard & Flow prompt!`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Storyboard generation failed.');
+    }
+  };
+
+  const copyText = async (text: string, which: 'flow' | 'storyboard') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (which === 'flow') {
+        setCopiedFlow(true);
+        setTimeout(() => setCopiedFlow(false), 1800);
+      } else {
+        setCopiedBoardPrompt(true);
+        setTimeout(() => setCopiedBoardPrompt(false), 1800);
+      }
+      toast.success(which === 'flow' ? 'Google Flow prompt copied!' : 'Storyboard prompt copied!');
+    } catch {
+      toast.error('Clipboard copy failed.');
+    }
+  };
+
+  const downloadRef = (item: SelectedRefItem) => {
+    if (item.kind === 'thumbnail') {
+      const a = document.createElement('a');
+      a.href = `${item.thumb.downloadUrl}?download=1`;
+      a.download = item.thumb.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } else {
+      triggerDataUrlDownload(item.upload.dataUrl, item.upload.filename);
+    }
+  };
+
+  const primaryRef = selectedRefs[0] || null;
+  const perSceneSec = (durationSec / sceneCount).toFixed(1);
+  const slugBase = safeSlugName(result?.productName || activeProduct?.name || 'product');
+
+  if (loadingCatalog && !products.length) {
+    return (
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-12 flex items-center justify-center">
+        <div className="flex items-center gap-2.5 text-sm text-zinc-400">
+          <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+          <span>Loading workspace catalog...</span>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6 space-y-5">
+      {/* Header Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              void navigate({
+                to: '/',
+                search: { product: activeProduct?.slug, tab: 'thumbnails' },
+              })
+            }
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Thumbnails</span>
+          </Button>
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-semibold text-zinc-50 flex items-center gap-2 truncate">
+              <Wand2 className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Storyboard &amp; Google Flow Studio</span>
+            </h2>
+            <p className="text-xs text-zinc-400 truncate">
+              Generate a stabilized 3-axis gimbal Brand Shoot Storyboard + copy-paste Flow prompt
+            </p>
+          </div>
+        </div>
+
+        {/* Product Switcher */}
+        {products.length > 0 && (
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <label htmlFor="animate-product-select" className="text-xs text-zinc-400 shrink-0">
+              Product
+            </label>
+            <select
+              id="animate-product-select"
+              value={activeProduct?.slug || ''}
+              onChange={(e) => handleProductChange(e.target.value)}
+              className="flex-1 sm:w-64 h-9 rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-xs font-medium text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+            >
+              {products.map((p) => (
+                <option key={p.slug} value={p.slug}>
+                  {p.name} {p.used ? '✓ Used' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+
+      {/* Main 2-Column Workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left Column: Reference Picker & Controls */}
+        <form
+          onSubmit={handleGenerate}
+          className="lg:col-span-5 rounded-2xl border border-zinc-800/90 bg-zinc-900/60 p-4 sm:p-5 space-y-5"
+        >
+          {/* Selected References */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
+                  Reference Images ({selectedRefs.length}/3)
+                </h3>
+                <p className="text-[11px] text-zinc-400">
+                  Ref #1 is your primary product lock; add up to 2 more angles or photos.
+                </p>
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                className="hidden"
+                onChange={handleUploadFiles}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={selectedRefs.length >= 3}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <ImagePlus className="w-3.5 h-3.5" />
+                <span>Upload</span>
+              </Button>
+            </div>
+
+            {selectedRefs.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-zinc-700 bg-zinc-950/60 p-6 text-center text-xs text-zinc-400">
+                Select at least 1 thumbnail below or upload a product photo to get started.
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2.5">
+                {selectedRefs.map((item, idx) => {
+                  const src = item.kind === 'thumbnail' ? item.thumb.imageUrl : item.upload.dataUrl;
+                  const name = item.kind === 'thumbnail' ? item.thumb.filename : item.upload.filename;
+                  return (
+                    <div
+                      key={item.key}
+                      className="group relative rounded-xl overflow-hidden border border-amber-400/50 bg-zinc-950 aspect-[9/16]"
+                    >
+                      <img src={src} alt={name} className="w-full h-full object-cover" />
+                      <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-zinc-950/85 border border-zinc-700/80 text-[10px] font-semibold text-amber-300">
+                        {idx === 0 ? 'Ref #1 · Main' : `Ref #${idx + 1}`}
+                      </div>
+                      <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => downloadRef(item)}
+                          title="Download reference image"
+                          className="w-6 h-6 rounded-md bg-zinc-950/85 hover:bg-amber-400 hover:text-zinc-950 text-zinc-200 flex items-center justify-center transition-colors"
+                        >
+                          <Download className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeRef(item.key)}
+                          title="Remove reference"
+                          className="w-6 h-6 rounded-md bg-zinc-950/85 hover:bg-red-500 text-zinc-200 flex items-center justify-center transition-colors"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-1.5 py-1">
+                        <p className="text-[10px] text-zinc-200 truncate">{name}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Product Thumbnails Strip (Add/Toggle Extra References) */}
+          {activeProduct && activeProduct.thumbnails?.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Add from {activeProduct.name} Thumbnails
+                </span>
+                <span className="text-[11px] text-zinc-500">Tap to add/remove</span>
+              </div>
+              <div className="grid grid-cols-5 sm:grid-cols-6 lg:grid-cols-5 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                {activeProduct.thumbnails.map((t) => {
+                  const key = `thumb:${activeProduct.slug}:${t.id}`;
+                  const selIdx = selectedRefs.findIndex((r) => r.key === key);
+                  const isSelected = selIdx >= 0;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => toggleThumbnailRef(t)}
+                      className={cn(
+                        'relative aspect-[9/16] rounded-lg overflow-hidden border transition-all focus:outline-none',
+                        isSelected
+                          ? 'border-amber-400 ring-2 ring-amber-400/40'
+                          : 'border-zinc-800 hover:border-zinc-600 opacity-80 hover:opacity-100'
+                      )}
+                      title={`#${t.index} · ${t.filename}`}
+                    >
+                      <img src={t.imageUrl} alt={t.filename} className="w-full h-full object-cover" />
+                      {isSelected && (
+                        <div className="absolute inset-0 bg-amber-400/15 flex items-start justify-end p-1">
+                          <span className="w-4 h-4 rounded-full bg-amber-400 text-zinc-950 text-[10px] font-bold flex items-center justify-center shadow">
+                            {selIdx + 1}
+                          </span>
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Required Select Fields */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-zinc-800/80">
+            <div className="space-y-1.5">
+              <label htmlFor="scene-count-select" className="block text-xs font-medium text-zinc-200">
+                Number of Scenes <span className="text-amber-400">*</span>
+              </label>
+              <select
+                id="scene-count-select"
+                required
+                value={sceneCount}
+                onChange={(e) => setSceneCount(Number(e.target.value))}
+                className="w-full h-9 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+              >
+                {SCENE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="duration-select" className="block text-xs font-medium text-zinc-200">
+                Video Duration <span className="text-amber-400">*</span>
+              </label>
+              <select
+                id="duration-select"
+                required
+                value={durationSec}
+                onChange={(e) => setDurationSec(Number(e.target.value))}
+                className="w-full h-9 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+              >
+                {DURATION_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Setting / Background Style */}
+          <div className="space-y-1.5">
+            <label htmlFor="setting-select" className="block text-xs font-medium text-zinc-200">
+              Setting / Lighting Style
+            </label>
+            <select
+              id="setting-select"
+              value={setting}
+              onChange={(e) => setSetting(e.target.value as StoryboardSettingKey)}
+              className="w-full h-9 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+            >
+              {SETTING_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Optional Direction */}
+          <div className="space-y-1.5">
+            <label htmlFor="storyboard-notes" className="block text-xs font-medium text-zinc-200">
+              Extra Shot Notes <span className="text-zinc-500 font-normal">(optional)</span>
+            </label>
+            <textarea
+              id="storyboard-notes"
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="e.g. Highlight the flip-straw lid, matte texture, and open reusable straw..."
+              className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-amber-400/50 resize-none"
+            />
+          </div>
+
+          {/* Active Rule Summary Pill */}
+          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-[11px] text-emerald-200/90 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>
+              <strong>{sceneCount}</strong> scene{sceneCount === 1 ? '' : 's'} × ~<strong>{perSceneSec}s</strong>
+            </span>
+            <span className="text-emerald-500/60">·</span>
+            <span>3-Axis Gimbal</span>
+            <span className="text-emerald-500/60">·</span>
+            <span>Clean Hard Cuts</span>
+            <span className="text-emerald-500/60">·</span>
+            <span>Zero Grid/Text in Flow</span>
+          </div>
+
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={generateMutation.isPending || selectedRefs.length === 0}
+            className="w-full h-10 justify-center text-xs sm:text-sm font-semibold"
+          >
+            {generateMutation.isPending ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Planning scenes &amp; generating storyboard (~15–25s)...</span>
+              </>
+            ) : (
+              <>
+                <Wand2 className="w-4 h-4" />
+                <span>Generate Storyboard &amp; Prompt</span>
+              </>
+            )}
+          </Button>
+        </form>
+
+        {/* Right Column: Generated Storyboard + Prompt + Downloads */}
+        <div className="lg:col-span-7 space-y-4">
+          {!result && !generateMutation.isPending && (
+            <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/40 p-8 sm:p-12 text-center space-y-3">
+              <div className="mx-auto w-12 h-12 rounded-2xl bg-amber-400/10 border border-amber-400/25 flex items-center justify-center">
+                <Wand2 className="w-5 h-5 text-amber-400" />
+              </div>
+              <div className="space-y-1 max-w-md mx-auto">
+                <h3 className="text-sm font-semibold text-zinc-100">
+                  Ready to Build Your Brand Shoot Storyboard
+                </h3>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Pick your thumbnail reference(s), confirm your scene count (default 3) and duration
+                  (default 8s), then click <strong>Generate Storyboard &amp; Prompt</strong>. You&apos;ll get
+                  1-click downloads for the reference thumbnail, storyboard image, and Google Flow prompt.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {generateMutation.isPending && (
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-10 text-center space-y-3">
+              <Loader2 className="w-8 h-8 animate-spin text-amber-400 mx-auto" />
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-zinc-100">
+                  Generating {sceneCount}-Scene Storyboard &amp; Flow Prompt...
+                </p>
+                <p className="text-xs text-zinc-400">
+                  Inspecting {selectedRefs.length} reference image{selectedRefs.length > 1 ? 's' : ''}, locking product details, and rendering your 2:3 agency storyboard sheet.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {result && !generateMutation.isPending && (
+            <div className="space-y-4">
+              {result.warning && (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>{result.warning}</span>
+                </div>
+              )}
+
+              {/* One-Click Downloads Bar */}
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 text-xs text-zinc-300">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>
+                    <strong>{result.sceneCount} scenes</strong> · <strong>{result.durationSec}s</strong>
+                    {result.storyboardModel ? ` · ${result.storyboardModel}` : ''}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {primaryRef && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        selectedRefs.forEach((r, i) => {
+                          setTimeout(() => downloadRef(r), i * 180);
+                        });
+                      }}
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>
+                        {selectedRefs.length > 1
+                          ? `Download ${selectedRefs.length} Ref Images`
+                          : 'Download Thumbnail'}
+                      </span>
+                    </Button>
+                  )}
+
+                  {result.storyboardImageDataUrl && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() =>
+                        triggerDataUrlDownload(
+                          result.storyboardImageDataUrl!,
+                          `${slugBase}_storyboard_${result.sceneCount}scenes_${result.durationSec}s.jpg`
+                        )
+                      }
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download Storyboard</span>
+                    </Button>
+                  )}
+
+                  <Button
+                    type="button"
+                    variant="emerald"
+                    size="sm"
+                    onClick={() =>
+                      triggerTextDownload(
+                        `${result.flowPrompt}\n`,
+                        `${slugBase}_flow_prompt_${result.sceneCount}scenes_${result.durationSec}s.txt`
+                      )
+                    }
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Download Prompt</span>
+                  </Button>
+                </div>
+              </div>
+
+              {/* Generated Storyboard Sheet Preview */}
+              {result.storyboardImageDataUrl && (
+                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden">
+                  <div className="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-zinc-200">
+                      Brand Shoot Storyboard ({result.sceneCount} Scenes · {result.durationSec}s)
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setZoomOpen(true)}
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                      <span>Full Preview</span>
+                    </Button>
+                  </div>
+                  <div className="p-3 bg-zinc-950/70 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setZoomOpen(true)}
+                      className="group relative rounded-xl overflow-hidden border border-zinc-800 max-w-md w-full focus:outline-none"
+                    >
+                      <img
+                        src={result.storyboardImageDataUrl}
+                        alt={`${result.productName} Storyboard`}
+                        className="w-full h-auto object-contain"
+                      />
+                      <div className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-700 text-[10px] text-zinc-200 opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+                        <ZoomIn className="w-3 h-3" />
+                        <span>Click to enlarge</span>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Ready-to-Paste Google Flow Prompt */}
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-zinc-100">
+                      Google Flow Prompt (Ingredients to Video · 9:16 · {result.durationSec}s)
+                    </h3>
+                    <p className="text-[11px] text-zinc-400">
+                      Attach your downloaded Storyboard + Primary Thumbnail in Flow, then paste this prompt.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void copyText(result.flowPrompt, 'flow')}
+                  >
+                    {copiedFlow ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Copied!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Prompt</span>
+                      </>
+                    )}
+                  </Button>
+                </div>
+                <pre className="p-4 text-xs text-zinc-200 font-mono whitespace-pre-wrap leading-relaxed bg-zinc-950/80 overflow-x-auto">
+                  {result.flowPrompt}
+                </pre>
+              </div>
+
+              {/* Scene Breakdown Cards */}
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                    Scene Breakdown ({result.scenes.length})
+                  </h3>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void copyText(result.storyboardPrompt, 'storyboard')}
+                  >
+                    {copiedBoardPrompt ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Storyboard Prompt Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Storyboard Image Prompt</span>
+                      </>
+                    )}
+                  </Button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {result.scenes.map((scene) => (
+                    <div
+                      key={scene.number}
+                      className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-amber-300">
+                          {scene.number} · {scene.title}
+                        </span>
+                        <span className="text-[10px] font-mono text-zinc-400 bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-800">
+                          {scene.timestamp}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-300 leading-relaxed">
+                        {scene.flowScenePrompt}
+                      </p>
+                      <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-zinc-500 pt-0.5">
+                        <span>SHOT: {scene.shot}</span>
+                        <span>·</span>
+                        <span>ANGLE: {scene.angle}</span>
+                        <span>·</span>
+                        <span>{scene.transition}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Fullscreen Storyboard Zoom Modal */}
+      <Dialog open={zoomOpen} onOpenChange={setZoomOpen}>
+        <DialogContent
+          title={`${result?.productTitle || activeProduct?.name || 'Brand Shoot'} Storyboard`}
+          subtitle={`${result?.sceneCount || sceneCount} scenes · ${result?.durationSec || durationSec}s · 9:16 Google Flow`}
+        >
+          <div className="flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden p-2">
+            {result?.storyboardImageDataUrl && (
+              <img
+                src={result.storyboardImageDataUrl}
+                alt="Generated Brand Shoot Storyboard"
+                className="max-h-[75dvh] w-auto max-w-full rounded-lg object-contain"
+              />
+            )}
+          </div>
+          <div className="px-3.5 py-2.5 border-t border-zinc-800 flex items-center justify-end gap-2 shrink-0 bg-zinc-950">
+            {result?.storyboardImageDataUrl && (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() =>
+                  triggerDataUrlDownload(
+                    result.storyboardImageDataUrl!,
+                    `${slugBase}_storyboard_${result.sceneCount}scenes_${result.durationSec}s.jpg`
+                  )
+                }
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Storyboard JPG</span>
+              </Button>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </main>
+  );
+}
