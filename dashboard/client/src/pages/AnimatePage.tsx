@@ -242,21 +242,6 @@ export function AnimatePage() {
 
   const isBusy = generateMutation.isPending || Boolean(runningJob);
 
-  const handleProductChange = (nextSlug: string) => {
-    setSelectedSlug(nextSlug);
-    setSelectedJobId(null);
-    // Keep any manually uploaded images; clear catalog thumbnails from a different product (never auto-fill)
-    setSelectedRefs((prev) =>
-      prev.filter((r) => r.kind === 'upload' || (nextSlug && r.slug === nextSlug))
-    );
-    lastRouteKeyRef.current = `${nextSlug}:`;
-    void navigate({
-      to: '/animate',
-      search: { product: nextSlug || undefined, thumb: undefined },
-      replace: true,
-    });
-  };
-
   const toggleThumbnailRef = (thumb: ThumbnailItem) => {
     if (!activeProduct) return;
     const key = `thumb:${activeProduct.slug}:${thumb.id}`;
@@ -475,26 +460,10 @@ export function AnimatePage() {
           </div>
         </div>
 
-        {/* Product Switcher (defaults to Blank / Custom Upload when opened directly) */}
-        {products.length > 0 && (
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <label htmlFor="animate-product-select" className="text-xs text-zinc-400 shrink-0">
-              Source
-            </label>
-            <select
-              id="animate-product-select"
-              value={selectedSlug}
-              onChange={(e) => handleProductChange(e.target.value)}
-              className="flex-1 sm:w-64 h-9 rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-xs font-medium text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
-            >
-              <option value="">Custom / Upload Images</option>
-              {products.map((p) => (
-                <option key={p.slug} value={p.slug}>
-                  {p.name} {p.used ? '✓ Used' : ''}
-                </option>
-              ))}
-            </select>
-          </div>
+        {activeProduct && (
+          <span className="inline-flex items-center px-2.5 py-1 rounded-lg border border-zinc-800 bg-zinc-900 text-xs font-medium text-zinc-200">
+            {activeProduct.name}
+          </span>
         )}
       </div>
 
