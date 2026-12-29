@@ -172,7 +172,7 @@ export function AnimatePage() {
   const [durationSec, setDurationSec] = useState<number>(8);
   const [setting, setSetting] = useState<StoryboardSettingKey>('cozy_desk');
   const [selectedSceneId, setSelectedSceneId] = useState<string | null>(null);
-  const [generateCleanHero, setGenerateCleanHero] = useState<boolean>(true);
+  const generateCleanHero = true;
   const [notes, setNotes] = useState<string>('');
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [isNewProjectMode, setIsNewProjectMode] = useState<boolean>(!search.product && !search.thumb);
@@ -282,7 +282,6 @@ export function AnimatePage() {
     setDurationSec(job.durationSec || 8);
     setSetting(job.setting || 'cozy_desk');
     setSelectedSceneId(job.sceneId && savedScenes.some((s) => s.sceneId === job.sceneId) ? job.sceneId : null);
-    setGenerateCleanHero(job.generateCleanHero !== false);
     setNotes(job.notes || '');
     if (!activeProduct) {
       setCustomProductName(job.productName && job.productName !== 'Custom Product' ? job.productName : '');
@@ -1006,24 +1005,6 @@ export function AnimatePage() {
             )}
           </div>
 
-          {/* Hands-free Hero Thumbnail Toggle */}
-          <label className="flex items-start gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3 py-2.5 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={generateCleanHero}
-              onChange={(e) => setGenerateCleanHero(e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-zinc-600 bg-zinc-900 accent-amber-400"
-            />
-            <div className="space-y-0.5">
-              <span className="block text-xs font-medium text-zinc-100">
-                Generate hands-free 9:16 desk thumbnail first (Recommended)
-              </span>
-              <span className="block text-[11px] text-zinc-400 leading-snug">
-                Creates a clean product-only 9:16 thumbnail for Flow. If your references show the product worn or used, the storyboard can still include worn/in-use scenes.
-              </span>
-            </div>
-          </label>
-
           {/* Optional Direction */}
           <div className="space-y-1.5">
             <label htmlFor="storyboard-notes" className="block text-xs font-medium text-zinc-200">
@@ -1339,47 +1320,6 @@ export function AnimatePage() {
                   </Button>
                 </div>
               </div>
-
-              {/* Retained Reference Images Saved With This Project */}
-              {activeJob.references && activeJob.references.length > 0 && (
-                <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                      Attached Reference Images ({activeJob.references.length})
-                    </span>
-                    <span className="text-[11px] text-zinc-500">
-                      Retained with project · Deleted when project is removed
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-2.5">
-                    {activeJob.references.map((ref) => (
-                      <div
-                        key={ref.index}
-                        className="flex items-center gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/80 p-1.5 pr-2.5 max-w-[240px]"
-                      >
-                        <img
-                          src={ref.imageUrl}
-                          alt={ref.filename}
-                          className="w-10 h-14 rounded-lg object-cover border border-zinc-800 shrink-0"
-                        />
-                        <div className="min-w-0 space-y-1">
-                          <p className="text-[11px] font-medium text-zinc-200 truncate">
-                            {ref.filename}
-                          </p>
-                          <a
-                            href={`${ref.imageUrl}?download=1`}
-                            download={ref.filename}
-                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-300 hover:text-amber-200"
-                          >
-                            <Download className="w-3 h-3" />
-                            <span>Download</span>
-                          </a>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
 
               {/* Generated Visuals: Clean Thumbnail + Clean Background Scene + Storyboard */}
               {(activeJob.cleanHeroImageUrl || activeJob.cleanSceneImageUrl || activeJob.storyboardImageUrl) && (
