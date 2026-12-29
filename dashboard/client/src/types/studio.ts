@@ -155,7 +155,7 @@ export interface StoryboardSceneItem {
 
 export interface StoryboardGenerateRequest {
   productSlug?: string;
-  productName: string;
+  productName?: string;
   sceneCount: number;
   durationSec: number;
   setting: StoryboardSettingKey;

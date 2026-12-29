@@ -1181,7 +1181,11 @@ app.get('/api/storyboard/jobs/:jobId/image/:kind', requireAllowedUser, async (re
       return res.status(404).json({ error: 'Image data not found.' });
     }
     const ext = asset.mimeType === 'image/png' ? 'png' : asset.mimeType === 'image/webp' ? 'webp' : 'jpg';
-    const safeBase = String(data.productSlug || data.productName || 'product')
+    const baseLabel =
+      data.productSlug && data.productSlug !== 'custom'
+        ? data.productSlug
+        : data.productName || data.productTitle || 'product';
+    const safeBase = String(baseLabel)
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '') || 'product';
@@ -1248,7 +1252,9 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, '')
       .slice(0, 100);
-    const productName = String(req.body?.productName || 'Product').trim().slice(0, 120) || 'Product';
+    const rawProductName = String(req.body?.productName || '').trim().slice(0, 120);
+    const productName = rawProductName || 'Custom Product';
+    const isCustomProduct = !productSlug || productSlug === 'custom';
     const sceneCount = Number(req.body?.sceneCount ?? 3);
     const durationSec = Number(req.body?.durationSec ?? 8);
     const settingKey = String(req.body?.setting || 'cozy_desk');
@@ -1300,15 +1306,22 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
     }));
 
     // Step 1: Vision-grounded Scene Planner + Google Flow Gimbal Prompt
-    const plannerInstruction = `You are an elite commercial product video director creating a hands-free Product Storyboard and Google Flow (Veo 3.1 Lite / Ingredients to Video) animation prompt.
-Inspect the attached ${refs.length} product reference image(s) for "${productName}" carefully.
+    const plannerProductContext = rawProductName
+      ? `for "${rawProductName}"`
+      : 'and identify the exact product shown';
+    const plannerInstruction = `You are an elite commercial product video director creating a Product Storyboard and Google Flow (Veo 3.1 Lite / Ingredients to Video) animation prompt.
+Inspect the attached ${refs.length} product reference image(s) ${plannerProductContext} carefully.
 
 STRICT RULES (NEVER VIOLATE):
 1. EXACT SCENE COUNT: Design EXACTLY ${sceneCount} distinct, visually non-repetitive scenes fitting a ${durationSec}-second 9:16 vertical commercial video with these exact timestamps:
 ${windows.map((w) => `   - Scene ${w.number}: ${w.labelRange} (Flow timestamp [${w.flowRange}])`).join('\n')}
-2. 100% HANDS-FREE & PEOPLE-FREE (CRITICAL FOR GOOGLE FLOW): Even if the reference image(s) show hands, arms, tattoos, clothing, or a person wearing/holding the item, COMPLETELY REMOVE ALL HUMANS, HANDS, ARMS, SKIN, AND BODIES from every scene and from the hero frame. Place the product standing or resting cleanly and naturally on the desk/table/counter surface by itself (if it is a soft bag, stand it upright neatly structured on the surface with its strap draped naturally beside it). NEVER mention hands, people, wearing, or bodies.
+2. HANDS-FREE HERO THUMBNAIL vs. WORN/IN-USE STORYBOARD SCENES:
+   - The standalone "cleanHeroPrompt" (final 9:16 hero thumbnail) MUST ALWAYS be 100% hands-free and people-free: completely remove all hands, arms, skin, clothing, and people, placing the exact product standing or resting cleanly on the desk/table/counter surface by itself (if it is a soft bag, stand it upright neatly structured on the surface with its strap draped naturally beside it).
+   - For the storyboard "scenes" and Flow prompt: inspect whether the attached reference image(s) show the product being WORN or ACTIVELY USED (e.g., worn crossbody/shoulder, worn on a person, held/opened/poured/demonstrated by hands).
+     * IF the reference image(s) show the product being worn or used: DO consider including 1–2 natural worn or in-use lifestyle scene(s) in the storyboard (for example: combining clean product-on-surface hero/detail shots with a worn or in-use shot that showcases real-world scale, fit, or function). Keep any worn/in-use scene tasteful and Flow-safe with faceless / neck-down framing (no identifiable human faces) and clean neutral styling.
+     * IF the reference image(s) are strictly product-only (no wearing/using shown): keep ALL storyboard scenes clean, hands-free product-only shots on the surface — do not invent people or hands.
 3. 1:1 PRODUCT FIDELITY: Describe the EXACT real product visible in the reference image(s) — exact colors, leather/matte/metal texture, stitching, zippers, D-rings, buckles, brand logo spelling/casing, clasps, straps, or lid/straw details. NEVER invent fake accessories or features not visible in the references. If a scene shows an unscrewed lid/cap separate from the main body, explicitly note that the handle/lid belongs ONLY on the lid piece (ZERO duplicate handles or parts).
-4. AVOID MORPH TRAPS: Do NOT put a folded-handle shot next to a raised-handle shot if it risks AI rendering two handles at once. Keep every object physically solid and grounded on the surface.
+4. AVOID MORPH TRAPS: Do NOT put a folded-handle shot next to a raised-handle shot if it risks AI rendering two handles at once. Keep every object physically solid and grounded.
 5. ZERO CAMERA SHAKE (3-AXIS GIMBAL ONLY): NEVER use the word "handheld" or complex 360 orbits. Every camera move must specify calm, slow, constant-speed 3-axis motorized gimbal motion on ONE clean axis per scene (slow steady forward gimbal push-in, silky-smooth horizontal gimbal glide, ultra-slow steady upward gimbal tilt, or calm slow gimbal pull-back), locked level horizon, zero jitter, zero zooming in-and-out pumping.
 6. CLEAN HARD CUTS ONLY: Transitions between scenes MUST be "Clean hard cut" (and "Hold final frame" on the final scene). NEVER use whip pans, flash transitions, or mirror effects.
 7. SETTING & LIGHTING: ${settingInstruction} (Keep background clean and minimal — no cartoon figurines or distracting clutter.)
@@ -1319,16 +1332,18 @@ Return STRICT JSON matching this exact schema:
 {
   "productTitle": "SHORT UPPERCASE PRODUCT TITLE (2-5 words)",
   "productIdentity": "Concise 1-sentence exact visual spec of the product from the reference image(s), including exact color, finish, hardware, stitching, and exact logo spelling if visible",
-  "settingSummary": "Concise 1-sentence cohesive hands-free desk/table/counter environment & lighting description matching all scenes",
-  "cleanHeroPrompt": "Detailed photorealistic 9:16 vertical product-only hero photograph description placing the EXACT product upright/resting on the surface in the cohesive setting with generous breathing room left & right, zero hands, zero people, realistic soft contact shadow, creamy f/1.4 bokeh",
+  "hasInUseReference": true,
+  "settingSummary": "Concise 1-sentence cohesive environment & lighting description matching the scenes",
+  "cleanHeroPrompt": "Detailed photorealistic 9:16 vertical 100% HANDS-FREE, PEOPLE-FREE product-only hero photograph description placing the EXACT product upright/resting on the surface in the cohesive setting with generous breathing room left & right, zero hands, zero people, realistic soft contact shadow, creamy f/1.4 bokeh",
   "scenes": [
     {
       "number": "01",
       "timestamp": "0:00 - 0:02.7",
       "flowRange": "00:00-00:02.7",
       "title": "SHORT UPPERCASE SCENE TITLE (2-4 words)",
-      "visualDescription": "Detailed photorealistic still-frame description for the storyboard artist showing exact framing, product placement on the surface, lighting, shadows, and strict 1:1 product details (STRICTLY NO hands or people)",
-      "shot": "e.g. Medium wide / Tight macro / Feature 3/4 view",
+      "includesHumanUse": false,
+      "visualDescription": "Detailed photorealistic still-frame description for the storyboard artist showing exact framing, product placement (or faceless neck-down worn/in-use styling when includesHumanUse is true), lighting, shadows, and strict 1:1 product details",
+      "shot": "e.g. Medium wide / Tight macro / Lifestyle worn 3/4 view",
       "angle": "e.g. Eye-level / 45-deg close-up / Slightly elevated POV",
       "action": "Short 3-axis gimbal motion note (5-10 words)",
       "transition": "Clean hard cut (or Hold final frame for last scene)",
@@ -1380,7 +1395,8 @@ Return STRICT JSON matching this exact schema:
         timestamp: w.labelRange,
         flowRange: w.flowRange,
         title: String(src.title || `SCENE ${w.number}`).toUpperCase().slice(0, 40),
-        visualDescription: String(src.visualDescription || `Clean photorealistic hands-free hero view of ${productName} resting on the surface.`),
+        includesHumanUse: Boolean(src.includesHumanUse),
+        visualDescription: String(src.visualDescription || `Clean photorealistic commercial view of ${productName}.`),
         shot: String(src.shot || (idx === 0 ? 'Medium wide' : 'Close-up detail')),
         angle: String(src.angle || 'Eye-level'),
         action: String(src.action || 'Slow steady 3-axis gimbal glide').replace(/handheld/gi, '3-axis gimbal'),
@@ -1389,8 +1405,19 @@ Return STRICT JSON matching this exact schema:
       };
     });
 
+    const hasInUseStoryboardScene =
+      Boolean(plan.hasInUseReference) || normalizedScenes.some((s) => s.includesHumanUse);
+
     const productTitle = String(plan.productTitle || productName).toUpperCase().slice(0, 48);
-    const productIdentity = String(plan.productIdentity || productName).trim();
+    const resolvedProductName =
+      isCustomProduct && !rawProductName && plan.productTitle
+        ? String(plan.productTitle)
+            .trim()
+            .toLowerCase()
+            .replace(/\b[a-z]/g, (ch) => ch.toUpperCase())
+            .slice(0, 120)
+        : productName;
+    const productIdentity = String(plan.productIdentity || resolvedProductName).trim();
     const settingSummary = String(plan.settingSummary || settingInstruction).trim();
 
     const sequenceChain = normalizedScenes.map((s) => s.number).join(' -> ');
@@ -1399,7 +1426,7 @@ Return STRICT JSON matching this exact schema:
       return `- [${s.flowRange}] ${prefix} ${s.flowScenePrompt}`;
     });
     const flowPrompt = [
-      `Produce a continuous full-screen 9:16 commercial product video containing ONLY the exact ${sceneCount} scene${sceneCount === 1 ? '' : 's'} shown in the attached Product Storyboard in strict chronological order (${sequenceChain}). Render every shot edge-to-edge full-screen with no storyboard borders, no grid lines, no on-screen text, no extra scenes, and no whip or mirror transitions. Filmed on a heavy professional 3-axis motorized gimbal with calm, slow, constant-speed motion, locked level horizon, zero camera shake, and zero zoom pumping. Keep the exact product (${productIdentity}) and hands-free setting (${settingSummary}) 100% consistent across every shot:`,
+      `Produce a continuous full-screen 9:16 commercial product video containing ONLY the exact ${sceneCount} scene${sceneCount === 1 ? '' : 's'} shown in the attached Product Storyboard in strict chronological order (${sequenceChain}). Render every shot edge-to-edge full-screen with no storyboard borders, no grid lines, no on-screen text, no extra scenes, and no whip or mirror transitions. Filmed on a heavy professional 3-axis motorized gimbal with calm, slow, constant-speed motion, locked level horizon, zero camera shake, and zero zoom pumping. Keep the exact product (${productIdentity}) and cohesive visual aesthetic (${settingSummary}) 100% consistent across every shot:`,
       ...flowLines,
     ].join('\n');
 
@@ -1416,6 +1443,7 @@ Return STRICT JSON matching this exact schema:
       await jobRef.update({
         step: 'generating_hero',
         stepMessage: 'Step 2/3: Creating 100% hands-free 9:16 desk thumbnail...',
+        productName: resolvedProductName,
         productTitle,
         scenes: normalizedScenes,
         flowPrompt,
@@ -1458,10 +1486,11 @@ Return STRICT JSON matching this exact schema:
       }
     }
 
-    // Step 3: Generate the 2:3 Product Storyboard Sheet anchored to Clean Hero
+    // Step 3: Generate the 2:3 Product Storyboard Sheet anchored to Clean Hero (+ original references for any worn/in-use panels)
     await jobRef.update({
       step: 'generating_storyboard',
       stepMessage: `Step ${generateCleanHero ? '3/3' : '2/2'}: Rendering ${sceneCount}-scene Product Storyboard...`,
+      productName: resolvedProductName,
       productTitle,
       scenes: normalizedScenes,
       flowPrompt,
@@ -1478,12 +1507,20 @@ Return STRICT JSON matching this exact schema:
       )
       .join('\n');
 
-    const storyboardPrompt = `A sleek, ultra-clean commercial production sheet titled at the top in crisp refined typography: 'PRODUCT STORYBOARD' with subtitle '${productTitle}' on the left and '${sceneCount} ${sceneCount === 1 ? 'SCENE' : 'SCENES'} | 9:16 RATIO | ${durationSec} SECONDS' on the right, on a clean dark charcoal-black matte background. Arrange ${describeGridLayout(sceneCount)}. Every panel features the EXACT product from the attached reference image(s) (${productIdentity}) with strict 1:1 fidelity and ZERO hands, ZERO people, ZERO arms, and ZERO hallucinated parts, placed cleanly on the surface in the exact same cohesive environment (${settingSummary})${cleanHeroPart ? ' matching the first attached clean hands-free hero image 1:1' : ''}:
+    const humanRuleForBoard = hasInUseStoryboardScene
+      ? 'For product-only panels, keep the frame strictly hands-free resting on the surface; for worn or in-use panels specified below, render natural faceless (neck-down) lifestyle wearing/use matching the reference scale and fit with zero identifiable faces'
+      : 'with ZERO hands, ZERO people, ZERO arms, and ZERO hallucinated parts, placed cleanly on the surface';
+
+    const closingBoardStyle = hasInUseStoryboardScene
+      ? 'photorealistic commercial product & faceless lifestyle photography inside every panel'
+      : '100% hands-free photorealistic product photography inside every panel';
+
+    const storyboardPrompt = `A sleek, ultra-clean commercial production sheet titled at the top in crisp refined typography: 'PRODUCT STORYBOARD' with subtitle '${productTitle}' on the left and '${sceneCount} ${sceneCount === 1 ? 'SCENE' : 'SCENES'} | 9:16 RATIO | ${durationSec} SECONDS' on the right, on a clean dark charcoal-black matte background. Arrange ${describeGridLayout(sceneCount)}. Every panel features the EXACT product from the attached reference image(s) (${productIdentity}) with strict 1:1 fidelity (${humanRuleForBoard}) in a cohesive visual environment (${settingSummary})${cleanHeroPart ? ' matching the first attached clean hands-free hero image 1:1 for product accuracy' : ''}:
 ${panelSpecs}
-Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${sceneCount === 1 ? '' : 's'} total, 100% hands-free photorealistic product photography inside every panel, comfortable breathing room around the product, legible clean minimalist English typography, zero typos, zero extra panels, zero watermarks.`;
+Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${sceneCount === 1 ? '' : 's'} total, ${closingBoardStyle}, comfortable breathing room around the product, legible clean minimalist English typography, zero typos, zero extra panels, zero watermarks.`;
 
     const storyboardRefParts = cleanHeroPart
-      ? [cleanHeroPart, ...refImageParts.slice(0, 2)]
+      ? [cleanHeroPart, ...refImageParts]
       : refImageParts;
 
     let storyboardBase64 = null;
@@ -1539,7 +1576,7 @@ Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${scene
       jobId,
       ownerEmail,
       productSlug: productSlug || 'custom',
-      productName,
+      productName: resolvedProductName,
       productTitle,
       sceneCount,
       durationSec,

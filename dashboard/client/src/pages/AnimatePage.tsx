@@ -148,9 +148,12 @@ export function AnimatePage() {
   const search = useSearch({ from: '/animate' });
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastRouteKeyRef = useRef<string>('');
 
   const [selectedSlug, setSelectedSlug] = useState<string>(search.product || '');
+  const [customProductName, setCustomProductName] = useState<string>('');
   const [selectedRefs, setSelectedRefs] = useState<SelectedRefItem[]>([]);
+  const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
   const [sceneCount, setSceneCount] = useState<number>(3);
   const [durationSec, setDurationSec] = useState<number>(8);
   const [setting, setSetting] = useState<StoryboardSettingKey>('cozy_desk');
@@ -161,16 +164,14 @@ export function AnimatePage() {
   const [copiedBoardPrompt, setCopiedBoardPrompt] = useState<boolean>(false);
   const [zoomTarget, setZoomTarget] = useState<'storyboard' | 'hero' | null>(null);
 
+  // Only resolve a catalog product when one is explicitly selected (never auto-pick products[0])
   const activeProduct = useMemo(() => {
-    if (!products.length) return null;
-    if (selectedSlug) {
-      const match = products.find((p) => p.slug === selectedSlug);
-      if (match) return match;
-    }
-    return products[0];
+    if (!selectedSlug || !products.length) return null;
+    return products.find((p) => p.slug === selectedSlug) || null;
   }, [products, selectedSlug]);
 
-  const jobsQuery = useStoryboardJobsQuery(activeProduct?.slug, Boolean(activeProduct?.slug));
+  // Show saved jobs for the active product, or all recent saved jobs when in blank/upload mode
+  const jobsQuery = useStoryboardJobsQuery(activeProduct ? activeProduct.slug : undefined, true);
   const savedJobs = jobsQuery.data?.jobs || [];
   const generateMutation = useGenerateStoryboardMutation(getIdToken);
   const deleteMutation = useDeleteStoryboardJobMutation(getIdToken);
@@ -186,39 +187,45 @@ export function AnimatePage() {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [jobsQuery]);
 
-  // Sync product & pre-selected thumbnail from URL search params or initial catalog load
+  // Sync ONLY from explicit URL params (?product=...&thumb=...); direct /animate visits stay blank
   useEffect(() => {
-    if (!products.length) return;
-    const targetSlug = search.product || selectedSlug || products[0].slug;
-    const prod = products.find((p) => p.slug === targetSlug) || products[0];
-    if (prod.slug !== selectedSlug) {
-      setSelectedSlug(prod.slug);
+    const routeKey = `${search.product || ''}:${search.thumb || ''}`;
+
+    // Transitioned back to direct /animate (e.g., clicked "Animate" in TopNav) -> reset to blank upload mode
+    if (!search.product && !search.thumb) {
+      if (lastRouteKeyRef.current && lastRouteKeyRef.current !== ':') {
+        setSelectedSlug('');
+        setSelectedRefs([]);
+        setSelectedJobId(null);
+      }
+      lastRouteKeyRef.current = ':';
+      return;
     }
 
-    const thumbs = prod.thumbnails || [];
-    if (!thumbs.length) return;
+    if (!products.length) return;
+    if (lastRouteKeyRef.current === routeKey) return;
 
+    const prod = search.product ? products.find((p) => p.slug === search.product) : null;
+    if (!prod) {
+      lastRouteKeyRef.current = routeKey;
+      return;
+    }
+
+    setSelectedSlug(prod.slug);
+
+    // Only pre-fill a thumbnail when the user arrived by clicking a thumbnail -> "Animate"
     if (search.thumb) {
-      const clicked = thumbs.find((t) => t.id === search.thumb);
+      const clicked = (prod.thumbnails || []).find((t) => t.id === search.thumb);
       if (clicked) {
-        setSelectedRefs((prev) => {
-          const targetKey = `thumb:${prod.slug}:${clicked.id}`;
-          if (prev.length > 0 && prev[0].key === targetKey) return prev;
-          const rest = prev.filter((r) => r.key !== targetKey).slice(0, 2);
-          return [{ key: targetKey, kind: 'thumbnail', slug: prod.slug, thumb: clicked }, ...rest];
-        });
-        return;
+        const targetKey = `thumb:${prod.slug}:${clicked.id}`;
+        setSelectedRefs([{ key: targetKey, kind: 'thumbnail', slug: prod.slug, thumb: clicked }]);
       }
     }
 
-    setSelectedRefs((prev) => {
-      if (prev.length > 0) return prev;
-      const first = thumbs[0];
-      return [{ key: `thumb:${prod.slug}:${first.id}`, kind: 'thumbnail', slug: prod.slug, thumb: first }];
-    });
-  }, [products, search.product, search.thumb, selectedSlug]);
+    lastRouteKeyRef.current = routeKey;
+  }, [products, search.product, search.thumb]);
 
-  // Keep selectedJobId aligned with savedJobs (defaults to latest job for this product)
+  // Keep selectedJobId aligned with savedJobs (defaults to latest job for this view)
   const activeJob: StoryboardJob | null = useMemo(() => {
     if (!savedJobs.length) return null;
     if (selectedJobId) {
@@ -238,16 +245,14 @@ export function AnimatePage() {
   const handleProductChange = (nextSlug: string) => {
     setSelectedSlug(nextSlug);
     setSelectedJobId(null);
-    const prod = products.find((p) => p.slug === nextSlug);
-    const firstThumb = prod?.thumbnails?.[0];
-    setSelectedRefs(
-      firstThumb && prod
-        ? [{ key: `thumb:${prod.slug}:${firstThumb.id}`, kind: 'thumbnail', slug: prod.slug, thumb: firstThumb }]
-        : []
+    // Keep any manually uploaded images; clear catalog thumbnails from a different product (never auto-fill)
+    setSelectedRefs((prev) =>
+      prev.filter((r) => r.kind === 'upload' || (nextSlug && r.slug === nextSlug))
     );
+    lastRouteKeyRef.current = `${nextSlug}:`;
     void navigate({
       to: '/animate',
-      search: { product: nextSlug, thumb: firstThumb?.id },
+      search: { product: nextSlug || undefined, thumb: undefined },
       replace: true,
     });
   };
@@ -268,10 +273,12 @@ export function AnimatePage() {
     });
   };
 
-  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = '';
-    if (!files.length) return;
+  const processImageFiles = async (files: File[]) => {
+    const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+    if (!imageFiles.length) {
+      toast.error('Please choose JPG, PNG, or WebP image files.');
+      return;
+    }
 
     const remaining = Math.max(0, 3 - selectedRefs.length);
     if (remaining === 0) {
@@ -279,7 +286,7 @@ export function AnimatePage() {
       return;
     }
 
-    const toProcess = files.slice(0, remaining);
+    const toProcess = imageFiles.slice(0, remaining);
     try {
       const loaded = await Promise.all(
         toProcess.map(async (f) => {
@@ -297,10 +304,25 @@ export function AnimatePage() {
           upload,
         })),
       ]);
-      toast.success(`Added ${loaded.length} reference image${loaded.length > 1 ? 's' : ''}`);
+      toast.success(`Added ${loaded.length} image${loaded.length > 1 ? 's' : ''}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to load image.');
     }
+  };
+
+  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    await processImageFiles(files);
+  };
+
+  const handleDropFiles = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDraggingFiles(false);
+    const files = Array.from(e.dataTransfer.files || []);
+    if (!files.length) return;
+    await processImageFiles(files);
   };
 
   const removeRef = (key: string) => {
@@ -310,7 +332,7 @@ export function AnimatePage() {
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedRefs.length) {
-      toast.error('Please select at least 1 reference thumbnail or upload an image.');
+      toast.error('Please upload at least 1 product image or select a thumbnail.');
       return;
     }
     const payloadRefs: StoryboardReferencePayload[] = selectedRefs.map((item) => {
@@ -334,7 +356,7 @@ export function AnimatePage() {
     try {
       const data = await generateMutation.mutateAsync({
         productSlug: activeProduct?.slug || 'custom',
-        productName: activeProduct?.name || 'Product',
+        productName: activeProduct?.name || customProductName.trim() || undefined,
         sceneCount,
         durationSec,
         setting,
@@ -409,9 +431,11 @@ export function AnimatePage() {
 
   const primaryRef = selectedRefs[0] || null;
   const perSceneSec = (durationSec / sceneCount).toFixed(1);
-  const slugBase = safeSlugName(activeJob?.productName || activeProduct?.name || 'product');
+  const slugBase = safeSlugName(
+    activeJob?.productName || activeProduct?.name || customProductName || 'product'
+  );
 
-  if (loadingCatalog && !products.length) {
+  if (loadingCatalog && !products.length && Boolean(search.product)) {
     return (
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-12 flex items-center justify-center">
         <div className="flex items-center gap-2.5 text-sm text-zinc-400">
@@ -451,18 +475,19 @@ export function AnimatePage() {
           </div>
         </div>
 
-        {/* Product Switcher */}
+        {/* Product Switcher (defaults to Blank / Custom Upload when opened directly) */}
         {products.length > 0 && (
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <label htmlFor="animate-product-select" className="text-xs text-zinc-400 shrink-0">
-              Product
+              Source
             </label>
             <select
               id="animate-product-select"
-              value={activeProduct?.slug || ''}
+              value={selectedSlug}
               onChange={(e) => handleProductChange(e.target.value)}
               className="flex-1 sm:w-64 h-9 rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-xs font-medium text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
             >
+              <option value="">Custom / Upload Images</option>
               {products.map((p) => (
                 <option key={p.slug} value={p.slug}>
                   {p.name} {p.used ? '✓ Used' : ''}
@@ -481,14 +506,26 @@ export function AnimatePage() {
           className="lg:col-span-5 rounded-2xl border border-zinc-800/90 bg-zinc-900/60 p-4 sm:p-5 space-y-5"
         >
           {/* Selected References */}
-          <div className="space-y-2.5">
+          <div
+            className="space-y-2.5"
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (selectedRefs.length < 3) setIsDraggingFiles(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setIsDraggingFiles(false);
+              }
+            }}
+            onDrop={handleDropFiles}
+          >
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
-                  Reference Angles ({selectedRefs.length}/3)
+                  Reference Images ({selectedRefs.length}/3)
                 </h3>
                 <p className="text-[11px] text-zinc-400">
-                  Pick angles of the product (hands/people are automatically removed).
+                  Final 9:16 thumbnail stays hands-free; worn/in-use angles can appear in the storyboard.
                 </p>
               </div>
               <input
@@ -507,14 +544,33 @@ export function AnimatePage() {
                 onClick={() => fileInputRef.current?.click()}
               >
                 <ImagePlus className="w-3.5 h-3.5" />
-                <span>Upload</span>
+                <span>Add Image</span>
               </Button>
             </div>
 
             {selectedRefs.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-zinc-700 bg-zinc-950/60 p-6 text-center text-xs text-zinc-400">
-                Select at least 1 thumbnail below or upload a product photo to get started.
-              </div>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className={cn(
+                  'w-full rounded-xl border-2 border-dashed p-7 text-center transition-colors flex flex-col items-center justify-center gap-2 focus:outline-none focus:ring-2 focus:ring-amber-400/50',
+                  isDraggingFiles
+                    ? 'border-amber-400 bg-amber-400/10 text-amber-200'
+                    : 'border-zinc-700 bg-zinc-950/60 hover:border-amber-400/60 hover:bg-zinc-950 text-zinc-300'
+                )}
+              >
+                <div className="w-10 h-10 rounded-xl bg-amber-400/10 border border-amber-400/25 flex items-center justify-center">
+                  <ImagePlus className="w-5 h-5 text-amber-400" />
+                </div>
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold text-zinc-100">
+                    Tap to upload thumbnails or product images
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    Drag &amp; drop or choose up to 3 images (JPG, PNG, WebP · max 5 MB each)
+                  </p>
+                </div>
+              </button>
             ) : (
               <div className="grid grid-cols-3 gap-2.5">
                 {selectedRefs.map((item, idx) => {
@@ -553,11 +609,45 @@ export function AnimatePage() {
                     </div>
                   );
                 })}
+
+                {selectedRefs.length < 3 && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className={cn(
+                      'rounded-xl border-2 border-dashed aspect-[9/16] flex flex-col items-center justify-center gap-1.5 px-2 text-center transition-colors focus:outline-none focus:ring-2 focus:ring-amber-400/50',
+                      isDraggingFiles
+                        ? 'border-amber-400 bg-amber-400/10 text-amber-200'
+                        : 'border-zinc-700/90 bg-zinc-950/50 hover:border-amber-400/60 hover:bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                    )}
+                  >
+                    <ImagePlus className="w-5 h-5 text-amber-400" />
+                    <span className="text-[11px] font-medium leading-tight">Add Image</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
 
-          {/* Product Thumbnails Strip */}
+          {/* Optional Custom Product Name (when uploading without a catalog product) */}
+          {!activeProduct && (
+            <div className="space-y-1.5">
+              <label htmlFor="custom-product-name" className="block text-xs font-medium text-zinc-200">
+                Product Name <span className="text-zinc-500 font-normal">(optional · auto-detected)</span>
+              </label>
+              <input
+                id="custom-product-name"
+                type="text"
+                value={customProductName}
+                onChange={(e) => setCustomProductName(e.target.value)}
+                placeholder="e.g. Matte Green Tumbler or Brown Leather Sling Bag"
+                maxLength={100}
+                className="w-full h-9 rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+              />
+            </div>
+          )}
+
+          {/* Product Thumbnails Strip (ONLY shown when a product is loaded, e.g. via Thumbnail -> Animate) */}
           {activeProduct && activeProduct.thumbnails?.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -672,7 +762,7 @@ export function AnimatePage() {
                 Generate hands-free 9:16 desk thumbnail first (Recommended)
               </span>
               <span className="block text-[11px] text-zinc-400 leading-snug">
-                Removes hands/bodies from your references to create a clean Flow-safe hero thumbnail, then builds the storyboard from it.
+                Creates a clean product-only 9:16 thumbnail for Flow. If your references show the product worn or used, the storyboard can still include worn/in-use scenes.
               </span>
             </div>
           </label>
@@ -699,7 +789,7 @@ export function AnimatePage() {
               <strong>{sceneCount}</strong> scene{sceneCount === 1 ? '' : 's'} × ~<strong>{perSceneSec}s</strong>
             </span>
             <span className="text-emerald-500/60">·</span>
-            <span>Hands-Free</span>
+            <span>Hands-Free Hero</span>
             <span className="text-emerald-500/60">·</span>
             <span>3-Axis Gimbal</span>
             <span className="text-emerald-500/60">·</span>
@@ -738,7 +828,9 @@ export function AnimatePage() {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
                   <History className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Saved for {activeProduct?.name} ({savedJobs.length})</span>
+                  <span>
+                    {activeProduct ? `Saved for ${activeProduct.name}` : 'Recent Saved Storyboards'} ({savedJobs.length})
+                  </span>
                 </span>
                 <button
                   type="button"
@@ -762,7 +854,7 @@ export function AnimatePage() {
                         if (e.key === 'Enter' || e.key === ' ') setSelectedJobId(job.jobId);
                       }}
                       className={cn(
-                        'shrink-0 rounded-xl border px-2.5 py-2 flex items-center gap-2.5 cursor-pointer transition-colors max-w-[240px]',
+                        'shrink-0 rounded-xl border px-2.5 py-2 flex items-center gap-2.5 cursor-pointer transition-colors max-w-[260px]',
                         isActive
                           ? 'border-amber-400/70 bg-amber-400/10 text-zinc-100'
                           : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700'
@@ -776,7 +868,12 @@ export function AnimatePage() {
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       )}
                       <div className="min-w-0">
-                        <p className="text-[11px] font-semibold truncate">
+                        {!activeProduct && (
+                          <p className="text-[11px] font-semibold truncate text-zinc-100">
+                            {job.productName}
+                          </p>
+                        )}
+                        <p className={cn('truncate', !activeProduct ? 'text-[10px] text-zinc-400' : 'text-[11px] font-semibold')}>
                           {job.sceneCount} scenes · {job.durationSec}s
                         </p>
                         <p className="text-[10px] text-zinc-400 truncate flex items-center gap-1">
@@ -812,8 +909,8 @@ export function AnimatePage() {
                   Ready to Build Your Flow-Safe Storyboard Pack
                 </h3>
                 <p className="text-xs text-zinc-400 leading-relaxed">
-                  Select 1–3 product angle references (hands/people are automatically removed), pick
-                  scenes (default 3) and duration (default 8s), and click{' '}
+                  Upload 1–3 product photos or thumbnails on the left (hands/people are automatically
+                  removed), pick scenes (default 3) and duration (default 8s), and click{' '}
                   <strong>Generate</strong>. Results save automatically so you can switch apps anytime.
                 </p>
               </div>
