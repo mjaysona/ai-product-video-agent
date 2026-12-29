@@ -1428,20 +1428,24 @@ ${windows.map((w) => `   - Scene ${w.number}: ${w.labelRange} (Flow timestamp [$
    - For the storyboard "scenes" and Flow prompt: inspect whether the attached reference image(s) show the product being WORN or ACTIVELY USED (e.g., worn crossbody/shoulder, worn on a person, held/opened/poured/demonstrated by hands).
      * IF the reference image(s) show the product being worn or used: DO consider including 1–2 natural worn or in-use lifestyle scene(s) in the storyboard (for example: combining clean product-on-surface hero/detail shots with a worn or in-use shot that showcases real-world scale, fit, or function). Keep any worn/in-use scene tasteful and Flow-safe with faceless / neck-down framing (no identifiable human faces) and clean neutral styling.
      * IF the reference image(s) are strictly product-only (no wearing/using shown): keep ALL storyboard scenes clean, hands-free product-only shots on the surface — do not invent people or hands.
-3. 1:1 PRODUCT FIDELITY & STRICT LOGO / BLANK-SURFACE LOCK (ANY PRODUCT):
+3. ZERO INVENTION — STRICT VISIBLE-STATE FIDELITY (CRITICAL FOR VEO / FLOW):
+   - NEVER invent unseen product states, disassembled views, hidden interiors, pouring/spraying actions, liquids, ice, food, accessories, or secondary props that are NOT visibly present in the attached reference image(s) AND NOT explicitly requested in USER DIRECTION below.
+   - For example: if the reference image(s) only show a closed container/lid/zipper/case, keep it CLOSED in every scene — do NOT invent an open-lid water pour, unzipped interior, unscrewed cap, or detached parts. Build all scene variety purely through camera framing, angles, macro texture/hardware close-ups, lighting depth, and (only if shown in the reference images) worn/held lifestyle views!
+   - ONLY include an opened, disassembled, pouring, or prop-interaction scene if an attached reference image actually shows that exact state OR if USER DIRECTION explicitly asks for it. When an open/detached state IS explicitly shown or requested, lock the exact exposed edge/material verbatim (with ZERO invented clear plastic rims, extra rings, or fake caps) and keep any required secondary prop plain and completely unbranded.
+4. 1:1 PRODUCT FIDELITY & STRICT LOGO / BLANK-SURFACE LOCK (ANY PRODUCT):
    - Describe the EXACT real product visible in the reference image(s) — exact colors, material texture, stitching, seams, hardware, clasps, straps, lids, lenses, or buttons. NEVER invent fake accessories or features not visible in the references.
    - Inspect branding carefully and write a strict "logoPlacementLock":
      * If the product has a visible brand logo/mark: specify the EXACT count (usually ONLY ONE), exact spelling/casing, and exact location on the product, AND explicitly state that ALL other surfaces of the product remain 100% smooth, plain, and blank with ZERO duplicate, embossed, debossed, stamped, or secondary logos anywhere else.
      * If the product has NO visible brand logo: explicitly state that the product is 100% unbranded and every surface stays completely plain and blank with ZERO invented logos, brand names, or text.
-4. HARDWARE LOCK, SINGLE INSTANCE & UNBRANDED PROPS (AVOID AI MORPHS):
-   - Write a strict "hardwareStructureLock" describing the product's exact structural parts/hardware (handles, straps, zippers, hinges, lids, clasps) AND explicitly forbidding common AI morphs or invented attachments (for example: do not invent extra handles, straps, pockets, buttons, or duplicate parts; if a lid/cap is detached in a shot, explicitly note its attached parts stay ONLY on that piece).
+5. HARDWARE LOCK & SINGLE INSTANCE (AVOID AI MORPHS):
+   - Write a strict "hardwareStructureLock" describing the product's exact structural parts/hardware (handles, straps, zippers, hinges, lids, clasps) AND explicitly forbidding common AI morphs or invented attachments (never invent extra handles, straps, pockets, buttons, clear plastic rims, or duplicate parts).
    - NEVER put two conflicting movable states side-by-side if it risks AI rendering duplicate parts at once.
-   - SINGLE PRODUCT ONLY: ONLY ONE instance of the product may appear in any scene — NEVER clone or duplicate the product (e.g., never use a second copy of the product as a prop or pouring vessel). If a scene includes pouring liquid or a secondary prop, explicitly name a plain, unbranded neutral prop (e.g., an out-of-frame clear unbranded glass carafe) with ZERO logos on any secondary object.
-5. ZERO CAMERA SHAKE (3-AXIS GIMBAL ONLY): NEVER use the word "handheld" or complex 360 orbits. Every camera move must specify calm, slow, constant-speed 3-axis motorized gimbal motion on ONE clean axis per scene (slow steady forward gimbal push-in, silky-smooth horizontal gimbal glide, ultra-slow steady upward gimbal tilt, or calm slow gimbal pull-back), locked level horizon, zero jitter, zero zooming in-and-out pumping.
-6. CLEAN HARD CUTS ONLY: Transitions between scenes MUST be "Clean hard cut" (and "Hold final frame" on the final scene). NEVER use whip pans, flash transitions, or mirror effects.
-7. SETTING & LIGHTING: ${settingInstruction} (Keep background clean and minimal — no cartoon figurines or distracting clutter.)
-8. BREATHING ROOM: Every scene frames the product cleanly with comfortable space on left and right edges (never suffocating or cropped off-frame, except deliberate macro detail shots).
-${customNotes ? `9. USER DIRECTION: ${customNotes}` : ''}
+   - SINGLE PRODUCT ONLY: ONLY ONE instance of the product may appear in any scene — NEVER clone or duplicate the product.
+6. ZERO CAMERA SHAKE (3-AXIS GIMBAL ONLY): NEVER use the word "handheld" or complex 360 orbits. Every camera move must specify calm, slow, constant-speed 3-axis motorized gimbal motion on ONE clean axis per scene (slow steady forward gimbal push-in, silky-smooth horizontal gimbal glide, ultra-slow steady upward gimbal tilt, or calm slow gimbal pull-back), locked level horizon, zero jitter, zero zooming in-and-out pumping.
+7. CLEAN HARD CUTS ONLY: Transitions between scenes MUST be "Clean hard cut" (and "Hold final frame" on the final scene). NEVER use whip pans, flash transitions, or mirror effects.
+8. SETTING & LIGHTING: ${settingInstruction} (Keep background clean and minimal — no cartoon figurines or distracting clutter.)
+9. BREATHING ROOM: Every scene frames the product cleanly with comfortable space on left and right edges (never suffocating or cropped off-frame, except deliberate macro detail shots).
+${customNotes ? `10. USER DIRECTION (explicitly requested by user): ${customNotes}` : ''}
 
 Return STRICT JSON matching this exact schema:
 {
@@ -1459,12 +1463,12 @@ Return STRICT JSON matching this exact schema:
       "flowRange": "00:00-00:02.7",
       "title": "SHORT UPPERCASE SCENE TITLE (2-4 words)",
       "includesHumanUse": false,
-      "visualDescription": "Detailed photorealistic still-frame description for the storyboard artist showing exact framing, product placement (or faceless neck-down worn/in-use styling when includesHumanUse is true), explicit unbranded secondary prop if any, lighting, shadows, and strict 1:1 product details",
+      "visualDescription": "Detailed photorealistic still-frame description for the storyboard artist showing exact framing, product placement (or faceless neck-down worn/in-use styling ONLY when shown in references or requested), ZERO invented props or unseen states, lighting, shadows, and strict 1:1 product details",
       "shot": "e.g. Medium wide / Tight macro / Lifestyle worn 3/4 view",
       "angle": "e.g. Eye-level / 45-deg close-up / Slightly elevated POV",
       "action": "Short 3-axis gimbal motion note (5-10 words)",
       "transition": "Clean hard cut (or Hold final frame for last scene)",
-      "flowScenePrompt": "1-2 sentences describing the exact calm 3-axis gimbal movement, any plain unbranded prop if applicable, and what stays sharp/unchanged during this shot"
+      "flowScenePrompt": "1-2 sentences describing the exact calm 3-axis gimbal movement and what stays sharp/unchanged during this shot"
     }
   ]
 }`;
@@ -1552,7 +1556,7 @@ Return STRICT JSON matching this exact schema:
     });
     const flowPrompt = [
       `Produce a continuous full-screen 9:16 commercial product video containing ONLY the exact ${sceneCount} scene${sceneCount === 1 ? '' : 's'} shown in the attached Product Storyboard in strict chronological order (${sequenceChain}). Render every shot edge-to-edge full-screen with no storyboard borders, no grid lines, no on-screen text, no extra scenes, and no whip or mirror transitions. Filmed on a heavy professional 3-axis motorized gimbal with calm, slow, constant-speed motion, locked level horizon, zero camera shake, and zero zoom pumping. Keep the exact product (${productIdentity}) and cohesive visual aesthetic (${settingSummary}) 100% consistent across every shot.`,
-      `Strict branding, hardware & prop lock: ONLY ONE instance of the product exists in any shot — never clone or duplicate the product, and keep any secondary prop or pouring vessel plain and completely unbranded. ${logoPlacementLock} ${hardwareStructureLock}`,
+      `Strict branding, hardware & state lock: ONLY ONE instance of the product exists in any shot — never clone or duplicate the product, never invent extra caps, rims, liquids, props, or unshown product states, and keep any explicitly shown secondary prop plain and completely unbranded. ${logoPlacementLock} ${hardwareStructureLock}`,
       ...flowLines,
     ].join('\n');
 
