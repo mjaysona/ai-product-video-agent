@@ -940,20 +940,25 @@ function buildEvenSceneWindows(sceneCount, durationSec) {
   return windows;
 }
 
+function getStoryboardAspectRatio(sceneCount) {
+  if (sceneCount === 1 || sceneCount === 3) return '9:16';
+  return '2:3';
+}
+
 function describeGridLayout(sceneCount) {
   if (sceneCount === 1) {
-    return 'EXACTLY 1 large centered hero storyboard panel with clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath the photo';
+    return 'EXACTLY 1 large centered tall vertical 9:16 PORTRAIT photo panel (strictly taller than wide, NEVER horizontal or landscape) with header 01 + timestamp and clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath the portrait photo';
   }
   if (sceneCount === 2) {
-    return 'EXACTLY 2 large crisp horizontal-rectangular panels stacked cleanly in 1 single vertical column (numbered 01 and 02 with timestamps in the top-left of each panel, and concise clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath each photo)';
+    return 'EXACTLY 2 large crisp tall vertical 9:16 PORTRAIT photo panels placed side-by-side in 1 row (2 columns x 1 row, each frame strictly tall vertical 9:16 portrait — taller than wide, NEVER horizontal or landscape), numbered 01 and 02 with timestamps at the top of each portrait frame and concise clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath each portrait photo';
   }
   if (sceneCount === 3) {
-    return 'EXACTLY 3 large crisp horizontal-rectangular panels stacked cleanly in 1 single vertical column (numbered 01, 02, 03 with timestamps in the top-left of each panel, and concise clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath each photo)';
+    return 'EXACTLY 3 stacked vertical filmstrip rows (numbered 01, 02, 03 from top to bottom) inside a tall vertical 9:16 portrait production sheet. In EACH row, place a crisp tall vertical 9:16 PORTRAIT photo frame (strictly taller than wide, NEVER horizontal or widescreen/landscape) on the LEFT side, and place its clean structured scene card (scene number, timestamp, uppercase title, and stacked SHOT / ANGLE / ACTION / TRANSITION notes) cleanly on the RIGHT side beside the portrait photo';
   }
   if (sceneCount === 4) {
-    return 'EXACTLY 4 crisp numbered rectangular panels in a balanced 2-column by 2-row grid (numbered 01 through 04 with timestamps in the top-left of each panel, and concise clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath each photo)';
+    return 'EXACTLY 4 crisp tall vertical 9:16 PORTRAIT photo panels (each panel strictly taller than wide, NEVER horizontal or landscape) arranged in a balanced 2-column by 2-row portrait grid (numbered 01 through 04 with timestamps at the top of each portrait frame and concise clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath each portrait photo)';
   }
-  return 'EXACTLY 6 crisp numbered rectangular panels in a clean 2-column by 3-row grid (numbered 01 through 06 with timestamps in the top-left of each panel, and concise clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath each photo)';
+  return 'EXACTLY 6 crisp tall vertical 9:16 PORTRAIT photo panels (each panel strictly taller than wide, NEVER horizontal or landscape) arranged in a balanced 3-column by 2-row portrait grid (numbered 01 through 06 with timestamps at the top of each portrait frame and concise clean SHOT / ANGLE / ACTION / TRANSITION caption notes directly underneath each portrait photo)';
 }
 
 async function loadReferenceImages(rawRefs, ownerEmail) {
@@ -1147,6 +1152,7 @@ function serializeStoryboardJob(data) {
     status = 'failed';
     error = 'Generation timed out on the server. Please try again.';
   }
+  const versionTag = encodeURIComponent(String(data.updatedAt || data.createdAt || '1'));
   const references = (Array.isArray(data.references) ? data.references : []).map((r, i) => {
     const idx = typeof r.index === 'number' ? r.index : i;
     return {
@@ -1155,7 +1161,7 @@ function serializeStoryboardJob(data) {
       slug: r.slug || null,
       filename: r.filename || `reference_${idx + 1}.jpg`,
       mimeType: r.mimeType || 'image/jpeg',
-      imageUrl: `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/ref_${idx}`,
+      imageUrl: `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/ref_${idx}?v=${versionTag}`,
     };
   });
   return {
@@ -1178,11 +1184,17 @@ function serializeStoryboardJob(data) {
     scenes: Array.isArray(data.scenes) ? data.scenes : [],
     flowPrompt: data.flowPrompt || '',
     storyboardPrompt: data.storyboardPrompt || '',
-    cleanHeroImageUrl: data.hasCleanHero ? `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/hero` : null,
+    cleanHeroImageUrl: data.hasCleanHero
+      ? `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/hero?v=${versionTag}`
+      : null,
     cleanHeroMimeType: data.cleanHeroMimeType || 'image/jpeg',
-    cleanSceneImageUrl: data.hasCleanScene ? `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/scene` : null,
+    cleanSceneImageUrl: data.hasCleanScene
+      ? `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/scene?v=${versionTag}`
+      : null,
     cleanSceneMimeType: data.cleanSceneMimeType || 'image/jpeg',
-    storyboardImageUrl: data.hasStoryboard ? `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/storyboard` : null,
+    storyboardImageUrl: data.hasStoryboard
+      ? `/api/storyboard/jobs/${encodeURIComponent(jobId)}/image/storyboard?v=${versionTag}`
+      : null,
     storyboardMimeType: data.storyboardMimeType || 'image/jpeg',
     storyboardModel: data.storyboardModel || null,
     warning: data.warning || null,
@@ -1460,7 +1472,9 @@ app.get('/api/storyboard/jobs', requireAllowedUser, async (req, res) => {
       if (productSlug && d.productSlug !== productSlug) continue;
       items.push(serializeStoryboardJob({ ...d, jobId: d.jobId || docSnap.id }));
     }
-    items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    items.sort((a, b) =>
+      String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''))
+    );
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ jobs: items.slice(0, 20) });
   } catch (err) {
@@ -1613,8 +1627,9 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
     const durationSec = Number(req.body?.durationSec ?? 8);
     const settingKey = String(req.body?.setting || 'cozy_desk');
     const requestedSceneId = String(req.body?.sceneId || '').trim();
+    const requestedJobId = String(req.body?.jobId || '').trim();
     const customNotes = String(req.body?.notes || '').trim().slice(0, 400);
-    const generateCleanHero = req.body?.generateCleanHero !== false;
+    const generateCleanHero = true;
 
     if (!ALLOWED_SCENE_COUNTS.has(sceneCount)) {
       return res.status(400).json({ error: 'Scene count must be one of 1, 2, 3, 4, or 6.' });
@@ -1623,6 +1638,7 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
       return res.status(400).json({ error: 'Duration must be one of 4s, 6s, 8s, 10s, or 15s.' });
     }
 
+    // Load all reference images into memory FIRST (including saved_ref from the same jobId being overridden)
     const refs = await loadReferenceImages(req.body?.references, ownerEmail);
 
     // Optional reusable Clean 9:16 Background Scene from saved_scenes
@@ -1658,10 +1674,42 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
       ? `STRICTLY match the attached Clean Background Scene image ("${loadedScene.name}"${loadedScene.summary ? `: ${loadedScene.summary}` : ''}) 1:1 — exact resting surface, furniture/backdrop elements, ambient lighting direction, color temperature, and creamy shallow depth of field.`
       : SETTING_PRESETS[settingKey] || SETTING_PRESETS.match_thumbnail;
 
-    // Persist project + uploaded/attached reference images (+ snapshot of Clean 9:16 Scene if selected) immediately in Firestore
-    const jobId = `sb_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const createdAt = new Date().toISOString();
+    // Override existing project in-place when jobId is supplied and owned by this user; otherwise create new
+    const nowIso = new Date().toISOString();
+    let jobId = `sb_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    let createdAt = nowIso;
+    let isOverridingExisting = false;
+
+    if (requestedJobId && /^[A-Za-z0-9_-]{6,64}$/.test(requestedJobId)) {
+      const candidateRef = adminDb.collection('storyboard_jobs').doc(requestedJobId);
+      const candidateSnap = await candidateRef.get();
+      if (candidateSnap.exists) {
+        const existingData = candidateSnap.data() || {};
+        if (existingData.ownerEmail !== ownerEmail) {
+          return res.status(403).json({ error: 'Access denied to update this project.' });
+        }
+        jobId = requestedJobId;
+        createdAt = existingData.createdAt || nowIso;
+        isOverridingExisting = true;
+      }
+    }
+
     jobRef = adminDb.collection('storyboard_jobs').doc(jobId);
+
+    // Clear stale chunked assets when overriding an existing project so zero orphaned chunks remain
+    if (isOverridingExisting) {
+      const oldAssetsSnap = await jobRef.collection('assets').get();
+      const oldDocs = oldAssetsSnap.docs;
+      const BATCH_LIMIT = 400;
+      for (let i = 0; i < oldDocs.length; i += BATCH_LIMIT) {
+        const slice = oldDocs.slice(i, i + BATCH_LIMIT);
+        const batch = adminDb.batch();
+        for (const d of slice) {
+          batch.delete(d.ref);
+        }
+        await batch.commit();
+      }
+    }
 
     const savedReferencesMeta = [];
     for (let i = 0; i < refs.length; i += 1) {
@@ -1704,17 +1752,19 @@ app.post('/api/storyboard/generate', requireAllowedUser, async (req, res) => {
       step: 'planning',
       stepMessage: `Step 1/${generateCleanHero ? 3 : 2}: Planning ${sceneCount} scenes & Flow prompt...`,
       hasCleanHero: false,
+      cleanHeroChunks: 0,
       hasCleanScene: Boolean(loadedScene),
       cleanSceneMimeType: loadedScene ? loadedScene.mimeType : 'image/jpeg',
       cleanSceneChunks,
       hasStoryboard: false,
+      storyboardChunks: 0,
       scenes: [],
       flowPrompt: '',
       storyboardPrompt: '',
       warning: null,
       error: null,
       createdAt,
-      updatedAt: createdAt,
+      updatedAt: nowIso,
     });
 
     const refImageParts = refs.map((r) => ({
@@ -1978,9 +2028,10 @@ Return STRICT JSON matching this exact schema:
       .filter(Boolean)
       .join(' ');
 
-    const storyboardPrompt = `A sleek, ultra-clean commercial production sheet titled at the top in crisp refined typography: 'PRODUCT STORYBOARD' with subtitle '${productTitle}' on the left and '${sceneCount} ${sceneCount === 1 ? 'SCENE' : 'SCENES'} | 9:16 RATIO | ${durationSec} SECONDS' on the right, on a clean dark charcoal-black matte background. Arrange ${describeGridLayout(sceneCount)}. Every panel features ONLY ONE instance of the EXACT product from the attached reference image(s) (${productIdentity}) with strict 1:1 fidelity (${humanRuleForBoard}) in the exact cohesive environment (${settingSummary})${anchorNote ? `, ${anchorNote}` : ''}. ${logoPlacementLock} ${hardwareStructureLock} Any secondary prop or pouring source must be plain and completely unbranded:
+    const storyboardAspectRatio = getStoryboardAspectRatio(sceneCount);
+    const storyboardPrompt = `A sleek, ultra-clean VERTICAL PORTRAIT (${storyboardAspectRatio}) commercial production sheet titled at the top in crisp refined typography: 'PRODUCT STORYBOARD' with subtitle '${productTitle}' on the left and '${sceneCount} ${sceneCount === 1 ? 'SCENE' : 'SCENES'} | 9:16 PORTRAIT | ${durationSec} SECONDS' on the right, on a clean dark charcoal-black matte background. Arrange ${describeGridLayout(sceneCount)}. STRICT ORIENTATION LOCK: BOTH the overall sheet AND every individual scene photo panel MUST be strictly VERTICAL 9:16 PORTRAIT (taller than wide) — NEVER draw horizontal, widescreen, or landscape photo panels. Every panel features ONLY ONE instance of the EXACT product from the attached reference image(s) (${productIdentity}) with strict 1:1 fidelity (${humanRuleForBoard}) in the exact cohesive environment (${settingSummary})${anchorNote ? `, ${anchorNote}` : ''}. ${logoPlacementLock} ${hardwareStructureLock} Any secondary prop or pouring source must be plain and completely unbranded:
 ${panelSpecs}
-Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${sceneCount === 1 ? '' : 's'} total, ${closingBoardStyle}, comfortable breathing room around the product, legible clean minimalist English typography, zero typos, zero extra panels, zero watermarks.`;
+Ultra-clean vertical portrait commercial agency storyboard layout, ONLY ${sceneCount} tall vertical 9:16 portrait panel${sceneCount === 1 ? '' : 's'} total, ${closingBoardStyle}, comfortable breathing room around the product, legible clean minimalist English typography, zero typos, zero landscape frames, zero extra panels, zero watermarks.`;
 
     const storyboardRefParts = [
       ...(cleanHeroPart ? [cleanHeroPart] : []),
@@ -2003,7 +2054,7 @@ Ultra-clean commercial agency storyboard layout, ONLY ${sceneCount} panel${scene
             contents: [{ parts: [...storyboardRefParts, { text: storyboardPrompt }] }],
             generationConfig: {
               responseModalities: ['IMAGE', 'TEXT'],
-              imageConfig: { aspectRatio: '2:3' },
+              imageConfig: { aspectRatio: storyboardAspectRatio },
             },
           },
           90_000

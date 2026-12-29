@@ -181,6 +181,7 @@ export interface SavedSceneItem {
 }
 
 export interface StoryboardGenerateRequest {
+  jobId?: string;
   productSlug?: string;
   productName?: string;
   sceneCount: number;

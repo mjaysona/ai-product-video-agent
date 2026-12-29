@@ -113,6 +113,10 @@ function triggerTextDownload(text: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function appendDownloadParam(url: string): string {
+  return url.includes('?') ? `${url}&download=1` : `${url}?download=1`;
+}
+
 function safeSlugName(raw: string): string {
   return (
     raw
@@ -453,11 +457,13 @@ export function AnimatePage() {
       };
     });
 
-    setSelectedJobId(null);
+    const overrideJobId = !isNewProjectMode && activeJob ? activeJob.jobId : undefined;
+    setSelectedJobId(overrideJobId || null);
     setIsNewProjectMode(false);
     try {
       const data = await generateMutation.mutateAsync({
-        productSlug: activeProduct?.slug || 'custom',
+        jobId: overrideJobId,
+        productSlug: activeProduct?.slug || (overrideJobId && activeJob?.productSlug ? activeJob.productSlug : 'custom'),
         productName: activeProduct?.name || customProductName.trim() || undefined,
         sceneCount,
         durationSec,
@@ -481,7 +487,11 @@ export function AnimatePage() {
       if (data.warning) {
         toast.warning(data.warning);
       } else {
-        toast.success(`Saved ${data.sceneCount}-scene project & reference images!`);
+        toast.success(
+          overrideJobId
+            ? `Updated ${data.sceneCount}-scene project in place!`
+            : `Saved ${data.sceneCount}-scene project & reference images!`
+        );
       }
     } catch (err) {
       // If user switched apps on mobile and the browser paused the fetch, check server job status instead of scaring them
@@ -542,14 +552,14 @@ export function AnimatePage() {
   const downloadRef = (item: SelectedRefItem) => {
     if (item.kind === 'thumbnail') {
       const a = document.createElement('a');
-      a.href = `${item.thumb.downloadUrl}?download=1`;
+      a.href = appendDownloadParam(item.thumb.downloadUrl);
       a.download = item.thumb.filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
     } else if (item.kind === 'saved_ref') {
       const a = document.createElement('a');
-      a.href = `${item.ref.imageUrl}?download=1`;
+      a.href = appendDownloadParam(item.ref.imageUrl);
       a.download = item.ref.filename;
       document.body.appendChild(a);
       a.click();
@@ -1049,9 +1059,9 @@ export function AnimatePage() {
               <>
                 <Wand2 className="w-4 h-4" />
                 <span>
-                  {generateCleanHero
-                    ? 'Generate Hands-Free Thumbnail, Storyboard & Prompt'
-                    : 'Generate Storyboard & Prompt'}
+                  {!isNewProjectMode && activeJob
+                    ? 'Update Project (Thumbnail, Storyboard & Prompt)'
+                    : 'Generate Thumbnail, Storyboard & Prompt'}
                 </span>
               </>
             )}
@@ -1238,6 +1248,16 @@ export function AnimatePage() {
                 </div>
               )}
 
+              {!activeJob.cleanHeroImageUrl && !activeJob.warning && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    This older project was generated before the Clean 9:16 Thumbnail was always enabled. Click{' '}
+                    <strong>Update Project</strong> on the left to generate the final 9:16 thumbnail in place (no duplicate created).
+                  </span>
+                </div>
+              )}
+
               {/* One-Click Downloads & Delete Project Bar */}
               <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2 text-xs text-zinc-300">
@@ -1251,7 +1271,7 @@ export function AnimatePage() {
                 <div className="flex flex-wrap items-center gap-2">
                   {activeJob.cleanHeroImageUrl ? (
                     <a
-                      href={`${activeJob.cleanHeroImageUrl}?download=1`}
+                      href={appendDownloadParam(activeJob.cleanHeroImageUrl)}
                       download={`${slugBase}_clean_hero_9x16.jpg`}
                       className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 text-xs font-semibold transition-colors"
                     >
@@ -1272,7 +1292,7 @@ export function AnimatePage() {
 
                   {activeJob.cleanSceneImageUrl && (
                     <a
-                      href={`${activeJob.cleanSceneImageUrl}?download=1`}
+                      href={appendDownloadParam(activeJob.cleanSceneImageUrl)}
                       download={`${slugBase}_clean_scene_9x16.jpg`}
                       className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 text-xs font-semibold transition-colors"
                     >
@@ -1283,7 +1303,7 @@ export function AnimatePage() {
 
                   {activeJob.storyboardImageUrl && (
                     <a
-                      href={`${activeJob.storyboardImageUrl}?download=1`}
+                      href={appendDownloadParam(activeJob.storyboardImageUrl)}
                       download={`${slugBase}_storyboard_${activeJob.sceneCount}scenes_${activeJob.durationSec}s.jpg`}
                       className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-semibold transition-colors"
                     >
@@ -1681,7 +1701,7 @@ export function AnimatePage() {
           <div className="px-3.5 py-2.5 border-t border-zinc-800 flex items-center justify-end gap-2 shrink-0 bg-zinc-950">
             {zoomTarget === 'hero' && activeJob?.cleanHeroImageUrl && (
               <a
-                href={`${activeJob.cleanHeroImageUrl}?download=1`}
+                href={appendDownloadParam(activeJob.cleanHeroImageUrl)}
                 download={`${slugBase}_clean_hero_9x16.jpg`}
                 className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-semibold transition-colors"
               >
@@ -1691,7 +1711,7 @@ export function AnimatePage() {
             )}
             {zoomTarget === 'scene' && activeJob?.cleanSceneImageUrl && (
               <a
-                href={`${activeJob.cleanSceneImageUrl}?download=1`}
+                href={appendDownloadParam(activeJob.cleanSceneImageUrl)}
                 download={`${slugBase}_clean_scene_9x16.jpg`}
                 className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-semibold transition-colors"
               >
@@ -1701,7 +1721,7 @@ export function AnimatePage() {
             )}
             {zoomTarget === 'storyboard' && activeJob?.storyboardImageUrl && (
               <a
-                href={`${activeJob.storyboardImageUrl}?download=1`}
+                href={appendDownloadParam(activeJob.storyboardImageUrl)}
                 download={`${slugBase}_storyboard_${activeJob.sceneCount}scenes_${activeJob.durationSec}s.jpg`}
                 className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-semibold transition-colors"
               >
