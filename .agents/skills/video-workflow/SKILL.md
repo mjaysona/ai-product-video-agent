@@ -1,6 +1,6 @@
 ---
 name: video-workflow
-description: Analyze product videos with Gemini, create multi-account muted style plans (3 videos per account across Slow, Fast, and Normal pacing with diverse 2-3 clip hooks), render reviewed videos, and delegate 9 matching 9:16 thumbnails to the dedicated graphic-designer agent by default.
+description: Analyze product videos with Gemini, create multi-account muted style plans (3 videos per account across Slow, Fast, and Normal pacing with diverse 2-3 clip hooks), and render reviewed videos (automatic thumbnail generation is disabled by default; opt-in only).
 ---
 
 # Product Video Editing Workflow
@@ -10,8 +10,8 @@ description: Analyze product videos with Gemini, create multi-account muted styl
 You are a video editing agent. Run the Gemini video analyzer once for the supplied sources, use its
 short timestamped notes to choose clips and create edit plans, then render using `render_video.py`.
 By default, produce **9 account-style videos (3 distinct styles × 3 accounts)** — **Account 1 (Armando — Slow pacing, 1.0x)**, **Account 2 (Jayson — Fast pacing, 1.5x–2.4x)**, and **Account 3 (Mary Jane — Normal pacing, 1.0x)** — with **distinct 2–3 clip opening hooks**, **strictly `speed >= 1.0x`**, **no clip cap**, and muted base renders (`anullsrc`), AND automatically delegate:
-- **9 matching `9:16` scale-locked bokeh thumbnails (3 per account)** to **`graphic-designer`** (`product-thumbnails` skill), unless the user opts out.
 - **Cartesia `sonic-3.6` Taglish voiceover + minimalist lowercase `Inter Medium` soft-shadow word-by-word subtitles** (`--burn-subtitles` → `<stem>_VO_SUB.mp4`) on **Normal (20–45s) videos for Account 1 (Armando) and Account 3 (Mary Jane — Sanya)** via **`voiceover-agent`** (`video-voiceover` skill — keeping Short `10–15s`, Long `45s+`, and all Account 2 / Jayson videos visual/music-only unless overridden).
+- **Thumbnails (`graphic-designer` / `product-thumbnails` skill) are DISABLED / SKIPPED by default** — do NOT automatically generate thumbnails unless the user explicitly asks for them.
 
 Independent review via a separate `video-review-agent` (using the `video-review` skill) is
 **skipped by default**. Run the `video-review-agent` checkpoints only if the user selects or
@@ -33,9 +33,8 @@ Report missing credentials, tool failures, and inaccessible footage explicitly.
 ## 1. Analyze the sources
 
 1. Use the supplied sources and instruction. If no instruction is supplied, produce the default
-   **3-account × 3-video highlight suite (9 videos total)** plus **9 matching `9:16`
-   thumbnails (via `graphic-designer`)** and **Normal (20–45s) Cartesia voiceover + minimalist word subtitles for Armando & Mary Jane (via `voiceover-agent`)** covering all distinct product views, angles, and
-   demonstrations supported by the footage.
+   **3-account × 3-video highlight suite (9 videos total)** plus **Normal (20–45s) Cartesia voiceover + minimalist word subtitles for Armando & Mary Jane (via `voiceover-agent`)** covering all distinct product views, angles, and
+   demonstrations supported by the footage (thumbnails skipped by default).
    - **Multiple videos (batch folder & always combine):** Whenever multiple videos are uploaded or
      supplied at once, create a dedicated subfolder inside `input/` (e.g., `input/batch_<run-id>/`)
      to hold all videos from that upload batch together, and **always combine them into the edited
@@ -44,22 +43,20 @@ Report missing credentials, tool failures, and inaccessible footage explicitly.
      raw footage in FFmpeg before analysis—this avoids wasting time/re-encoding on discarded raw
      footage and preserves per-file local window caching while producing one unified
      `scene-analysis.json`.
-   - **Edit preferences prompt (ALL prompts at the beginning):** On **every** video edit request—
-     including when the user asks to re-edit the **same source video** they previously sent—check
-     which specifications the user already stated in their instruction. **Never re-prompt for any
-     specification already specified in the instruction** (if all optional settings are already
-     specified, skip prompting altogether). Ask **upfront** before starting analysis (note: TikTok
-     draft upload is prompted **at the end** after the user has reviewed the finished videos):
+   - **Edit preferences prompt (ALWAYS FIRST — BEFORE checking/inspecting files):** On **every** video edit request—
+     including when the user asks to re-edit the **same source video** they previously sent—**begin immediately by asking the options below via `ask_question` BEFORE checking, listing, or downloading any Drive or local files**.
+     - **Skip-prompt shortcut:** If the user explicitly states **"use all recommended approach"** (or equivalent like "all recommended" / "use defaults"), **skip the questions altogether** and proceed immediately with all recommended defaults.
+     - Otherwise, check which specifications the user already stated in their instruction and **never re-prompt for any specification already specified** (note: TikTok draft upload is prompted **at the end** after the user has reviewed the finished videos):
      - **First prompt overall (`ask_question`):** In one upfront `ask_question` call, ask:
        1. **Execution mode — Google Colab GPU vs. Cloud VM** *(whenever not already specified in the user's instruction)*:
-          - **Use Google Colab GPU — `colab_pipeline.ipynb` (Recommended for full 9-video + 9-thumbnail batches)** — I analyze the footage, build & validate all edit plans (and dead-centered thumbnail crops), stage them to Drive via `upload_to_drive.py --stage-colab`, and update `colab_pipeline.ipynb` in-place so you click **`Runtime → Run all`** once on a T4/L4 GPU (`h264_nvenc` ~2–3× faster + ~30s BiRefNet GPU bokeh thumbnails at \$0 API cost, written directly into `<Product>/9 Styles/` & `<Product>/Thumbnails/`, with auto-shutdown via `runtime.unassign()`).
-          - **Run here on Cloud VM (Hands-free — best for quick 1–3 video tests)** — renders directly here on CPU (`libx264`) and generates thumbnails via free Tier 1 `generate_image` without needing to open a Colab tab (switch apps freely).
+          - **Use Google Colab GPU — `colab_pipeline.ipynb` (Recommended for full 9-video batches)** — I analyze the footage, build & validate all edit plans, stage them to Drive via `upload_to_drive.py --stage-colab`, and update `colab_pipeline.ipynb` in-place so you click **`Runtime → Run all`** once on a T4/L4 GPU (`h264_nvenc` ~2–3× faster, written directly into `<Product>/9 Styles/`, with auto-shutdown via `runtime.unassign()`).
+          - **Run here on Cloud VM (Hands-free — best for quick 1–3 video tests)** — renders directly here on CPU (`libx264`) without needing to open a Colab tab (switch apps freely).
        2. **Production mode** *(whenever not already specified in the user's instruction)*:
-          - **Generate 9 account-style videos + 9 matching thumbnails + Normal VO/Subtitles for Armando & Mary Jane (Recommended, default)** — renders all 9 signature presets (`Account 1 Slow V1–V3`, `Account 2 Fast V1–V3`, `Account 3 Normal V1–V3`) with unique 1–3 clip hooks (2 ideal, never ugly/unboxing), mid-entry quick actions (zero empty frames), strictly `speed >= 1.0x`, no clip cap, **9 dead-centered scale-locked `9:16` bokeh thumbnails** via `graphic-designer`, and **Cartesia Taglish VO + minimalist soft-shadow word subtitles on Normal (20–45s) Armando & Mary Jane videos** via `voiceover-agent`.
-          - **Generate 3 videos + 3 thumbnails for a single account** — pick Account 1 (Slow), Account 2 (Fast), or Account 3 (Normal).
+          - **Generate 9 account-style videos + Normal VO/Subtitles for Armando & Mary Jane (Recommended, default)** — renders all 9 signature presets (`Account 1 Slow V1–V3`, `Account 2 Fast V1–V3`, `Account 3 Normal V1–V3`) with unique 1–3 clip hooks (2 ideal, never ugly/unboxing), mid-entry quick actions (zero empty frames), strictly `speed >= 1.0x`, no clip cap, and **Cartesia Taglish VO + minimalist soft-shadow word subtitles on Normal (20–45s) Armando & Mary Jane videos** via `voiceover-agent` (thumbnails skipped by default).
+          - **Generate 3 videos for a single account** — pick Account 1 (Slow), Account 2 (Fast), or Account 3 (Normal).
           - **Generate single custom pace video** — `Normal (1.0x)`, `Fast (1.5x)`, or `Both`.
        3. **Other edit preferences:** Ask whether the user wants to **Use default options** for the
-          remaining unspecified settings (`Base renders muted + Normal 20–45s Cartesia VO & minimalist word subtitles for Armando & Mary Jane`, `Generate 9 matching thumbnails via graphic-designer`, `Skip independent review`, `Always allow all workflow permissions`) — or **Retain earlier preferences** if earlier
+          remaining unspecified settings (`Base renders muted + Normal 20–45s Cartesia VO & minimalist word subtitles for Armando & Mary Jane`, `Skip thumbnails (disabled by default)`, `Skip independent review`, `Always allow all workflow permissions`) — or **Retain earlier preferences** if earlier
           preferences exist in the conversation — versus **Specify / change preferences**.
      - **If the user chooses to specify or change preferences:** Immediately follow up in a single
        `ask_question` call asking **only** for the settings not already specified in their instruction:
@@ -69,8 +66,8 @@ Report missing credentials, tool failures, and inaccessible footage explicitly.
           - **Clean original audio** — retain natural product sound effects and remove background noise (`highpass=f=120,afftdn=nf=-25`).
           - **Retain original audio only** — keep source audio unprocessed.
        2. **Thumbnails (`graphic-designer` agent + `product-thumbnails` skill):**
-          - **Generate 9 matching 9:16 thumbnails (3 per account) via `graphic-designer` (Recommended, default)** — anchored 1:1 to raw video frames with `85mm f/1.2` creamy bokeh, strong subject pop, and TikTok `display_name` persona styling.
-          - **Skip thumbnails** — only if the user explicitly opts out.
+          - **Skip thumbnails (Recommended, default — disabled in the meantime)** — do not auto-generate thumbnails.
+          - **Generate thumbnails via `graphic-designer`** — only if explicitly requested.
        3. **Independent review (`video-review-agent`):**
           - **Skip review (Recommended, default)** — run without `video-review-agent` checkpoints.
           - **Run independent review** — run `video-review-agent` at analysis, planning, and final-output checkpoints.
@@ -134,36 +131,77 @@ subtitles or captions unless the user explicitly specifies in their instruction 
   is gliding/landing smoothly into place, and render entry shots fast at **`1.5x`** (set
   `"is_entry": true` or `"speed": 1.5` — e.g., `~1.2–1.8s` raw @ `1.5x` → `0.8–1.2s` output for
   Account 1 V1 & Account 3 V1).
-- **Same-angle multi-item rapid action sequences (2-stage workflow, account-aware pacing):**
+- **Same-angle multi-item / repeatable 1-by-1 action sequences (Consistency First, Duration-Aware):**
   When the footage contains **2 or more repeated takes** of the **exact same action** from the
-  **exact same camera angle and camera position** where **ONLY the item changes** (e.g., dropping
-  phone → wallet → keys → tumbler into a bag, or sliding different items into a pocket):
-  1. **Strict same-angle check & no repetitive discard:** Only group clips when the camera angle
-     and position truly stay locked/unchanged (if the angle changes, treat them as normal
-     separate-angle clips). Do **NOT** discard them as `repetitive` — tag all takes in the group
-     with the same `"action_sequence_group"` label (e.g., `"bag_drop_1"`).
-  2. **Mandatory `0.1s` frame-strip timing check ($0):** Because Gemini samples at `2.0 fps`
-     (`0.5s` step), ALWAYS run `python render_video.py --sequence-sheet "<source.mp4>" --seq-start <s1> --seq-end <s2> --output "temp/seq_<group>.jpg"` and inspect it via `view_file` to pick the exact **mid-drop start frame** (no empty hand reach) and **exact action-completion cut frame** (the instant the item drops/lands) for every item.
-  3. **Rapid action-completion switching (ONLY for the grouped sequence — ONE continuous block):**
-     Use **100% instant hard cuts** between items (zero fades, zero lingering hand pull-back),
-     allowing individual beats as short as `~0.35–0.9s` ONLY inside that grouped sequence, with
-     **account-aware speeds** (`render_video.py` applies these automatically when
-     `"action_sequence_group"` has `>= 2` clips):
-     - **Account 1 (Slow):** `1.0x` natural speed, tight drop-to-drop hard cuts (`~0.6–0.9s`/item).
-     - **Account 2 (Fast):** `1.5x` (or `1.5x–2.0x` on V3) rapid-fire cuts (`~0.35–0.65s`/item).
-       On `beat_bounce` (`account2_fast_v2`), **NEVER** apply dizzying multi-bounce pulses inside
-       rapid `< 1.0s` / sequence clips — `render_video.py` automatically uses **1 single clean
-       alternating zoom per clip** (`zoom in 1.00 → 1.12` on clip 1, `zoom out 1.12 → 1.00` on
-       clip 2, etc.).
-     - **Account 3 (Normal):** `1.4x` (`1.3x–1.5x`) snappy cuts (`~0.45–0.75s`/item).
-     - **Keep related same-action sequences together in ONE continuous block (never split across
-       the timeline — even in `account2_fast_v3`):** If the footage packs multiple pockets or
-       performs related rapid drops of the same action from the same desk setup, run all of them
-       back-to-back as **one unbroken montage block** rather than splitting part of the packing at
-       `0:10`, cutting to unrelated shots, and resuming packing again later in the timeline.
-     Hold an extra `~0.2–0.3s` on the **final item** (or cut directly into closing/zipping the bag)
-     so the montage lands cleanly, then resume the account's normal preset rules for the rest of
-     the video.
+  **exact same camera angle and camera position** where **only the item or step progresses** (e.g.,
+  stacking Book 1 → 2 → 3 on a desk or shelf, opening Box 1 → 2 → 3, or dropping items into storage):
+  1. **Strict visual consistency & NEVER skip items:** Every item in the same repeatable group MUST
+     use the **same visual pattern** (never accidentally mix hand-entering items with late-trimmed
+     "pop-in" items, never skip Book 2 or 3, and never leave a sequence half-done — even on `Short`
+     cuts, **never force the `10–15s` target if completing the action clearly requires exceeding it**).
+     Tag all takes in the group with the same `"action_sequence_group"` label.
+  2. **Mandatory `0.1s` frame-strip timing check ($0) for EVERY repeatable group:** Run short zoomed
+     `python render_video.py --sequence-sheet "<source.mp4>" --seq-start <s1> --seq-end <s2> --output "temp/seq_<group>.jpg"` strips so the printed cyan timestamps are directly legible via `view_file` (preventing `2 fps` Gemini drift or raw-cut flash frames).
+  3. **Adapt the pattern to raw action duration + target cut (`Short` / `Normal` / `Long`):**
+     - **Quick actions (`<= 1.5s` raw/item** — e.g., dropping items into a box, flipping lids): show
+       **committed start → completion** for every item (`1.0x` Slow, `1.4x` Normal, `1.5x` Fast).
+     - **Medium actions (`1.5–3.0s` raw/item** — e.g., placing books on a shelf, inserting watch cushions):
+       - **`Normal` & `Long`:** show **full start → completion** sped up cleanly (`1.4x–1.8x`, bumping to **`1.7x–2.0x`** whenever the combined group would otherwise take `> 5s` so switching stays snappy and leaves room for other actions).
+       - **`Short`:** use **consistent mid-entry → land** (`~0.6–0.9s`/item) or **consistent hand-free
+         stop-motion pop-in** (`~0.4–0.5s`/item: empty → +1 → +2 → +3) when full motion would drag.
+     - **Long / slow actions (`> 3.0s` raw/item** — e.g., assembly, threading straps, slow adjustments):
+       do NOT force full raw length; pick **one** consistent shorthand across all items in the group:
+       **mid-action → finish** (`~0.8–1.2s`/item), **uniform speed-up** (`1.8x–2.5x`), or **hand-free
+       stop-motion progression** (`~0.4–0.6s`/item).
+     - **Incomplete raw takes:** If the raw footage never finishes an action, drop that take or use
+       only a clean settled result frame — never leave a clip hanging mid-action.
+  4. **Keep related sequences in ONE unbroken block** (instant hard cuts between items, `0.2–0.3s`
+     settle hold on the final item; on `account2_fast_v2` `beat_bounce`, `render_video.py` uses 1
+     clean alternating zoom per clip).
+- **STRICT Action Completion & Framing (applies to EVERY action clip — standalone OR repeatable):**
+  - **If you commit to an action, you MUST finish it:** Any clip that starts a physical action
+    (finger tracing cover text, hand opening/closing a lid, unlatching a clasp, rotating a product,
+    placing an item) MUST stay until the action visually finishes cleanly. Never cut away mid-trace,
+    mid-open, or mid-place, and never jump-cut from "hand about to place item" straight to "already
+    placed" unless using a deliberate consistent stop-motion series.
+  - **Never trust Gemini's `2 fps` timestamps blindly on action clips:** Because Gemini can drift
+    `1–3s` (starting across a raw cut or ending before the fingers/hand finish), verify any
+    standalone or repeatable action clip's exact start & completion frame with a short zoomed `0.1s`
+    `render_video.py --sequence-sheet` strip before rendering.
+  - **Flexible `Short` length:** `10–15s` is a guide, NOT a hard ceiling — if completing actions
+    clearly needs `16–18s`, exceed `15s` cleanly rather than chopping off an action.
+  - **Strip pre-action hand-fixing:** Trim setup fiddling/adjusting and start directly on the
+    committed action.
+  - **Prefer centered product framing (MANDATORY `$0` Pre-Plan Visual Centering Check):** Gemini's
+    text notes do not evaluate framing or edge clipping and often mark a clipped take `keep: true`
+    while marking a dead-centered take 3 seconds later `keep: false` (`repetitive`). Before building
+    edit plans, render a quick `$0` crosshair contact sheet (1 midpoint frame per candidate segment,
+    including nearby `repetitive` alternates) and inspect it via `view_file` so you always choose
+    the **centered, unclipped take** across ALL clips (not just hooks).
+  - **No shaky handheld camera or mid-clip camera jolts (MANDATORY `$0` Optical-Flow Camera Stability Gate):**
+    Gemini's low-FPS analysis and single-frame centering sheets cannot see camera shake or mid-clip
+    camera jolts. Before rendering, run `render_video.measure_clip_camera_stability()` across all
+    unique planned clips (post-`edge_guard`) and reject or re-trim any clip with sustained camera
+    shake (`p90_acc >= 1.5px` or `p90_rot >= 0.18°`) or a sudden camera jolt (`max_step >= 18px` or
+    `max_rot >= 4.0°`).
+- **Maximize clip diversity across BOTH accounts AND versions of the same account (TikTok Anti-Duplication):**
+  - Never feed all 9 videos (or `V1`, `V2`, `V3` of the same account) the exact same body clip list
+    in the same order — TikTok flags repetitive sequences both across accounts and especially across
+    multiple uploads on the **same account**.
+  - **Distribute alternate clean takes across accounts AND across `V1 / V2 / V3`:** Retain multiple
+    good takes/angles (e.g., Shelf Angle 1 vs Shelf Angle 2, Desk Stack Take 1 vs Take 2, handheld
+    vs tabletop) instead of discarding the runner-up take, and assign different takes to different
+    accounts and versions (`V1` vs `V2` vs `V3`).
+  - **Slice non-overlapping windows from long takes (`>= 5s`):** When a clean showcase or demo runs
+    `5–11s`, give `V1`, `V2`, `V3` and Accounts 1–3 different non-overlapping sub-windows so they
+    don't share identical frames.
+  - **Give `V1`, `V2`, `V3` distinct story focuses & clip subsets** (and vary `Short` / `Normal` /
+    `Long` beyond just hooks):
+    - **V1:** Utility & action-led (core demos, opening, storage fill)
+    - **V2:** Aesthetic & lifestyle-led (desk/room setup, styling, warm ambiance)
+    - **V3:** Close-up detail & craft-led (textures, hardware/clasps/magnets, finishes, angles)
+    Only share a single-take hero demo (like a unique `box_fill`) where it genuinely fits the
+    story, surrounded by distinct hooks, alternate angles, and pacing.
 - **Forbidden transitions (NEVER use):** NEVER use `dissolve`, `pixelize`, or slide/smooth
   transitions (`slideleft`, `slideright`, `slideup`, `slidedown`, `smoothleft`, `smoothright`,
   `smoothup`, `smoothdown`) under any circumstance.
@@ -334,33 +372,18 @@ Stop and report any FFmpeg or `render_video.py` failure; do not concatenate inco
 Inspect the rendered MP4 metadata (`1080x1920`, `30/1` CFR, duration, audio stream) and scene
 screenshots before presenting results.
 
-## 4. Generate 9 Matching 9:16 Thumbnails (Default — Delegate to `graphic-designer`)
+## 4. Generate 18 Unique 9:16 Thumbnails (DISABLED BY DEFAULT — Opt-In Only)
 
-Unless the user explicitly opted out of thumbnails, automatically delegate thumbnail generation to
-the separate **`graphic-designer`** agent (`.agents/agents/graphic-designer.md`, following
-`.agents/skills/product-thumbnails/SKILL.md`) right after rendering finishes:
+**Automatic thumbnail creation is currently disabled.** Skip this step by default and do NOT invoke
+`graphic-designer` unless the user explicitly asks to generate thumbnails. When explicitly requested,
+delegate thumbnail generation to the separate **`graphic-designer`** agent (`.agents/agents/graphic-designer.md`,
+following `.agents/skills/product-thumbnails/SKILL.md`) right after rendering finishes:
 1. Pass the analyzed source video(s), `scene-analysis.json`, product name, configured TikTok
    account `display_name`s, and target output directory (`output/<product>_thumbnails/`).
-2. `graphic-designer` extracts clean multi-angle raw frames, **locally pre-crops every reference
-   frame cleanly and dead-centered on the full product (`x = 50%, y = 50%` inside
-   TikTok's `3:4` profile-grid safe zone, ~60–72% frame width with >= 12–15% left/right breathing space)** and verifies alignment with a
-   crosshair QA sheet (`python generate_thumbnails.py --qa-sheet ...`) first, then uses the
-   cost-optimized free-first waterfall (built-in Antigravity `generate_image` at $0 API cost first;
-   if Tier 1 hits its rolling quota, **STOP and prompt the user** with the cooldown timer asking
-   whether to wait for free Tier 1 quota or switch to paid Tier 2 `generate_thumbnails.py` on
-   `gemini-3.1-flash-lite-image` at `1K` + `--skip-existing` or `--batch` ~50%-off mode — never
-   silently switch to paid API) to produce **3 distinct `9:16` thumbnails per account (9 total)**
-   with:
-   - **Full-product dead-centered (`x = 50%, y = 50%`) breathable framing (~60–72% width, >= 12–15% open breathing margin on BOTH left and right sides) & strict 1:1 product scale** anchored directly to the pre-cropped raw video frames — **NO distant wide shots, NO off-center drift, NO cramped/suffocating edge-to-edge crops, and NEVER extreme zoomed-in macro / cropped-off partial shots** (the entire recognizable product must sit cleanly inside TikTok's `3:4` safe zone with airy side margins).
-   - **Real desk setup & natural lighting retained across all accounts**, adapting female accounts (e.g., **Mary Jane**)
-     **only** with **naturally feminine slender hands** whenever hands appear (no lighting shift;
-     warm-amber lighting & natural masculine hands for **Armando** / **Jayson**).
-   - **Creamy `85mm f/1.2` background bokeh**, strong subject pop, **spotless dust/lint/smudge
-     removal** (`--clean-dust`), and **$0 photorealistic AI upscaling (`4x_NMKD-Siax_200k` + DSLR
-     micro-texture finish via `upscale_thumbnails.py` / `generate_thumbnails.py --upscale` /
-     `colab_gpu_thumbnails.py`)** whenever cropping/re-centering shrinks a thumbnail below
-     `1080×1920` (avoiding blurry Lanczos or waxy Real-ESRGAN smoothing), plus mandatory visual QA
-     before delivery.
+2. `graphic-designer` produces **18 genuinely unique `9:16` (`1080×1920`) whole-product thumbnails (2 per video, 6 per account)** at **$0 cost and zero rate limits**:
+   - **No AI Generation / No Reference Backgrounds / No Fake Bokeh or Curves:** Keeps the original video lighting and background untouched, applying only gentle edge-preserving denoising (`fastNlMeansDenoisingColored`, `h=5`, `hColor=7`) for a clean, noiseless look.
+   - **Main-Body-Only Dead-Centering (`x = 50%, y = 50%`):** Excludes hands, bag slings, and straps when measuring the product bounding box so the **main body** sits dead-center with `>= 12–15%` open L/R breathing margins inside TikTok's `3:4` safe zone.
+   - **Whole-Product Exterior Only & Zero Duplicates:** Strictly bans open-interior / inside-of-bag shots, extreme macros, and duplicate/same-angle twins, verified on a single 6×3 crosshair contact sheet via `view_file` before delivery.
 
 ## 4.5. Google Drive Delivery Layout (`Product Videos/` Root — Option A)
 

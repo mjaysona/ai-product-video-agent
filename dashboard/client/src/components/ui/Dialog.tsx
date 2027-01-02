@@ -1,9 +1,60 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export const Dialog = DialogPrimitive.Root;
+let dialogHistorySeq = 0;
+
+export function Dialog({
+  open,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  const pushedIdRef = useRef<string | null>(null);
+  const closedByPopstateRef = useRef(false);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+
+    const dialogId = `studio-dialog-${++dialogHistorySeq}`;
+    pushedIdRef.current = dialogId;
+    closedByPopstateRef.current = false;
+
+    const prevState =
+      window.history.state && typeof window.history.state === 'object'
+        ? window.history.state
+        : {};
+    window.history.pushState({ ...prevState, __studioDialogId: dialogId }, '', window.location.href);
+
+    const handlePopState = () => {
+      if (pushedIdRef.current === dialogId && window.history.state?.__studioDialogId !== dialogId) {
+        closedByPopstateRef.current = true;
+        pushedIdRef.current = null;
+        onOpenChangeRef.current?.(false);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      if (
+        !closedByPopstateRef.current &&
+        pushedIdRef.current === dialogId &&
+        window.history.state?.__studioDialogId === dialogId
+      ) {
+        pushedIdRef.current = null;
+        window.history.back();
+      } else {
+        pushedIdRef.current = null;
+      }
+    };
+  }, [open]);
+
+  return <DialogPrimitive.Root open={open} onOpenChange={onOpenChange} {...props} />;
+}
+
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 

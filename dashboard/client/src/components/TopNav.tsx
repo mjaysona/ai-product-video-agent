@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   ChevronDown,
   Clapperboard,
   ExternalLink,
+  Inbox,
   LayoutGrid,
   LogIn,
   LogOut,
@@ -14,24 +15,44 @@ import { useStudio } from '@/context/StudioContext';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/utils';
 
-type NavRouteValue = '/' | '/editor' | '/animate';
+type NavRouteValue = '/' | '/drafts' | '/editor' | '/animate';
 
 export function TopNav() {
-  const { user, banner, ensureSignedIn, signOutUser, tiktokStatus, openTikTokModal } = useStudio();
+  const { user, products, banner, ensureSignedIn, signOutUser, tiktokStatus, openTikTokModal } =
+    useStudio();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
 
   const isBoard = pathname === '/' || pathname === '';
+  const isDrafts = pathname.startsWith('/drafts');
   const isEditor = pathname.startsWith('/editor');
   const isAnimate = pathname.startsWith('/animate');
-  const activeRoute: NavRouteValue = isAnimate ? '/animate' : isEditor ? '/editor' : '/';
+  const activeRoute: NavRouteValue = isAnimate
+    ? '/animate'
+    : isEditor
+    ? '/editor'
+    : isDrafts
+    ? '/drafts'
+    : '/';
+
+  const pendingDraftCount = useMemo(() => {
+    let count = 0;
+    for (const p of products) {
+      for (const post of p.posts || []) {
+        if (!post.posted) count += 1;
+      }
+    }
+    return count;
+  }, [products]);
 
   const connectedCount = tiktokStatus?.connectedCount || 0;
   const totalAccounts = tiktokStatus?.totalAccounts || 3;
   const allReady = Boolean(tiktokStatus?.hasClientCredentials && connectedCount > 0);
 
   const handleMobileNavChange = (nextRoute: NavRouteValue) => {
-    if (nextRoute === '/editor') {
+    if (nextRoute === '/drafts') {
+      void navigate({ to: '/drafts' });
+    } else if (nextRoute === '/editor') {
       void navigate({ to: '/editor', search: { product: undefined, video: undefined } });
     } else if (nextRoute === '/animate') {
       void navigate({ to: '/animate', search: { product: undefined, thumb: undefined } });
@@ -55,7 +76,7 @@ export function TopNav() {
                   Creator Studio
                 </h1>
                 <p className="text-[10px] text-zinc-400 leading-none">
-                  Board · Editor · Storyboard
+                  Board · Drafts · Editor · Animate
                 </p>
               </div>
             </Link>
@@ -67,6 +88,8 @@ export function TopNav() {
                   <Wand2 className="w-3.5 h-3.5" />
                 ) : isEditor ? (
                   <Clapperboard className="w-3.5 h-3.5" />
+                ) : isDrafts ? (
+                  <Inbox className="w-3.5 h-3.5" />
                 ) : (
                   <LayoutGrid className="w-3.5 h-3.5" />
                 )}
@@ -78,6 +101,9 @@ export function TopNav() {
                 className="appearance-none h-8 pl-8 pr-7 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-semibold text-zinc-100 focus:outline-none focus:ring-2 focus:ring-amber-400/50 cursor-pointer"
               >
                 <option value="/">Board</option>
+                <option value="/drafts">
+                  {pendingDraftCount > 0 ? `Drafts (${pendingDraftCount})` : 'Drafts'}
+                </option>
                 <option value="/editor">Editor</option>
                 <option value="/animate">Animate</option>
               </select>
@@ -97,6 +123,30 @@ export function TopNav() {
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
                 <span>Board</span>
+              </Link>
+              <Link
+                to="/drafts"
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors',
+                  isDrafts
+                    ? 'bg-amber-400 text-zinc-950 shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-100'
+                )}
+              >
+                <Inbox className="w-3.5 h-3.5" />
+                <span>Drafts</span>
+                {pendingDraftCount > 0 && (
+                  <span
+                    className={cn(
+                      'px-1.5 py-0.2 rounded-full text-[10px] font-bold leading-tight',
+                      isDrafts
+                        ? 'bg-zinc-950/20 text-zinc-950'
+                        : 'bg-zinc-800 text-zinc-300'
+                    )}
+                  >
+                    {pendingDraftCount}
+                  </span>
+                )}
               </Link>
               <Link
                 to="/editor"

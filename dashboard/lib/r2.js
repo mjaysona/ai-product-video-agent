@@ -22,6 +22,9 @@ export function getR2Config() {
   }
   // Strip trailing bucket path or slash if pasted from Cloudflare R2 bucket URL
   endpoint = endpoint.replace(/\/+$/, '');
+  if (bucket && endpoint.toLowerCase().endsWith(`/${bucket.toLowerCase()}`)) {
+    endpoint = endpoint.slice(0, -(bucket.length + 1));
+  }
   if (!bucket || !endpoint || !accessKeyId || !secretAccessKey) {
     throw new Error(
       'Cloudflare R2 is not fully configured (R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY).'

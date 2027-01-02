@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import * as Switch from '@radix-ui/react-switch';
 import * as Tabs from '@radix-ui/react-tabs';
@@ -8,6 +8,7 @@ import {
   Clapperboard,
   Copy,
   Image as ImageIcon,
+  Loader2,
   MessageSquareText,
   Play,
   Sparkles,
@@ -19,7 +20,15 @@ import { ProductCombobox } from '@/components/ui/ProductCombobox';
 import { Button } from '@/components/ui/Button';
 import { VideoPlayerDialog } from '@/components/VideoPlayerDialog';
 import { ThumbnailDialog } from '@/components/ThumbnailDialog';
-import { cn, copyToClipboard, getPostDurations } from '@/lib/utils';
+import {
+  cn,
+  copyToClipboard,
+  getPostCopy,
+  getPostDurations,
+  isCutDrafted,
+  isCutPosted,
+  setCutPosted,
+} from '@/lib/utils';
 import type { PostItem, ThumbnailItem } from '@/types/studio';
 
 export function BoardPage() {
@@ -29,6 +38,8 @@ export function BoardPage() {
     loadingCatalog,
     updateProductFields,
     uploadingKeys,
+    activeUploadKey,
+    queuedUploadKeys,
     triggerDirectDraftUpload,
   } = useStudio();
 
@@ -36,9 +47,18 @@ export function BoardPage() {
   const navigate = useNavigate();
 
   const [hideUsed, setHideUsed] = useState(false);
-  const [activeAccount, setActiveAccount] = useState<string>('all');
+  const [activeAccount, setActiveAccount] = useState<string>(search.account || 'all');
+  const [selectedCutByPost, setSelectedCutByPost] = useState<
+    Record<string, 'short' | 'normal' | 'long'>
+  >({});
   const [playingPost, setPlayingPost] = useState<PostItem | null>(null);
   const [activeThumb, setActiveThumb] = useState<ThumbnailItem | null>(null);
+  const [uploadingThumb, setUploadingThumb] = useState(false);
+  const thumbFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setActiveAccount(search.account || 'all');
+  }, [search.account]);
 
   const activeTab = search.tab === 'thumbnails' ? 'thumbnails' : 'captions';
 
@@ -55,7 +75,7 @@ export function BoardPage() {
     setActiveAccount('all');
     navigate({
       to: '/',
-      search: { product: slug, tab: activeTab },
+      search: { product: slug, tab: activeTab, account: undefined },
       replace: true,
     });
   };
@@ -66,9 +86,88 @@ export function BoardPage() {
       search: {
         product: activeProduct?.slug,
         tab: nextTab === 'thumbnails' ? 'thumbnails' : 'captions',
+        account: activeAccount !== 'all' ? activeAccount : undefined,
       },
       replace: true,
     });
+  };
+
+  const handleUploadThumbnails = async (files: FileList | null) => {
+    if (!files || files.length === 0 || !activeProduct) return;
+    setUploadingThumb(true);
+    try {
+      const existing = activeProduct.thumbnails || [];
+      let nextIndex =
+        existing.reduce((max, t) => Math.max(max, Number(t.index) || 0), 0) + 1;
+      const added: ThumbnailItem[] = [];
+
+      for (const file of Array.from(files)) {
+        if (!/^image\/(jpeg|jpg|png|webp)$/i.test(file.type)) {
+          toast.error(`Skipped "${file.name}" (only JPG, PNG, WebP supported)`);
+          continue;
+        }
+        if (file.size > 10 * 1024 * 1024) {
+          toast.error(`Skipped "${file.name}" (must be under 10 MB)`);
+          continue;
+        }
+        const dataBase64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+          reader.readAsDataURL(file);
+        });
+        const resp = await fetch(`/api/thumbnails/${activeProduct.slug}/upload`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            filename: file.name,
+            mimeType: file.type,
+            dataBase64,
+          }),
+        });
+        const payload = (await resp.json().catch(() => ({}))) as {
+          filename?: string;
+          imageUrl?: string;
+          downloadUrl?: string;
+          error?: string;
+        };
+        if (!resp.ok || !payload.imageUrl || !payload.filename) {
+          throw new Error(payload.error || `Failed to upload ${file.name}`);
+        }
+        added.push({
+          id: `uploaded_${Date.now()}_${nextIndex}`,
+          index: nextIndex,
+          account: 'Custom',
+          displayName: 'Uploaded',
+          filename: payload.filename,
+          imageUrl: payload.imageUrl,
+          downloadUrl: payload.downloadUrl || payload.imageUrl,
+          used: false,
+        });
+        nextIndex += 1;
+      }
+
+      if (added.length > 0) {
+        const saved = await updateProductFields(activeProduct, {
+          thumbnails: [...existing, ...added],
+        });
+        if (saved) {
+          toast.success(
+            added.length === 1
+              ? `Uploaded thumbnail #${added[0].index}`
+              : `Uploaded ${added.length} thumbnails`
+          );
+        }
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to upload thumbnail');
+    } finally {
+      setUploadingThumb(false);
+      if (thumbFileInputRef.current) {
+        thumbFileInputRef.current.value = '';
+      }
+    }
   };
 
   const accounts = useMemo(() => {
@@ -92,21 +191,6 @@ export function BoardPage() {
       map.set(label, list);
     });
     return Array.from(map.entries()).map(([label, posts]) => ({ label, posts }));
-  }, [activeAccount, activeProduct]);
-
-  const groupedThumbs = useMemo(() => {
-    if (!activeProduct) return [] as Array<{ label: string; thumbs: ThumbnailItem[] }>;
-    const filtered = (activeProduct.thumbnails || []).filter(
-      (t) => activeAccount === 'all' || t.displayName === activeAccount
-    );
-    const map = new Map<string, ThumbnailItem[]>();
-    filtered.forEach((t) => {
-      const label = `Account ${t.account} · ${t.displayName}`;
-      const list = map.get(label) || [];
-      list.push(t);
-      map.set(label, list);
-    });
-    return Array.from(map.entries()).map(([label, thumbs]) => ({ label, thumbs }));
   }, [activeAccount, activeProduct]);
 
   if (loadingCatalog && !activeProduct) {
@@ -246,23 +330,25 @@ export function BoardPage() {
                   </Tabs.Trigger>
                 </Tabs.List>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {accounts.map((acc) => (
-                    <button
-                      key={acc}
-                      type="button"
-                      onClick={() => setActiveAccount(acc)}
-                      className={cn(
-                        'px-3 py-1 rounded-full text-xs transition-colors',
-                        activeAccount === acc
-                          ? 'font-semibold bg-zinc-100 text-zinc-950'
-                          : 'font-medium text-zinc-400 hover:text-zinc-100 bg-zinc-900 border border-zinc-800'
-                      )}
-                    >
-                      {acc === 'all' ? 'All Accounts' : acc}
-                    </button>
-                  ))}
-                </div>
+                {activeTab === 'captions' && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {accounts.map((acc) => (
+                      <button
+                        key={acc}
+                        type="button"
+                        onClick={() => setActiveAccount(acc)}
+                        className={cn(
+                          'px-3 py-1 rounded-full text-xs transition-colors',
+                          activeAccount === acc
+                            ? 'font-semibold bg-zinc-100 text-zinc-950'
+                            : 'font-medium text-zinc-400 hover:text-zinc-100 bg-zinc-900 border border-zinc-800'
+                        )}
+                      >
+                        {acc === 'all' ? 'All Accounts' : acc}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </Tabs.Root>
           </div>
@@ -297,17 +383,27 @@ export function BoardPage() {
 
                   <div className="space-y-3">
                     {posts.map((post) => {
-                      const isUploading = uploadingKeys.has(`${activeProduct.slug}::${post.id}`);
-                      const isDrafted =
-                        post.draftStatus === 'SEND_TO_USER_INBOX' ||
-                        post.draftStatus === 'PUBLISH_COMPLETE';
+                      const postUploadKey = `${activeProduct.slug}::${post.id}`;
+                      const isActiveUpload = activeUploadKey === postUploadKey;
+                      const queuePosition = queuedUploadKeys.indexOf(postUploadKey);
+                      const isQueuedUpload = queuePosition >= 0;
+                      const isUploading = uploadingKeys.has(postUploadKey);
                       const matchingThumb =
                         activeProduct.thumbnails.find((t) => t.index === post.index) ||
                         activeProduct.thumbnails.find((t) => t.displayName === post.displayName) ||
                         null;
                       const postCuts = getPostDurations(post);
-                      const defaultCut =
-                        postCuts.find((c) => c.key === 'normal') || postCuts[0] || null;
+                      const preferredCutKey = selectedCutByPost[postUploadKey];
+                      const selectedCut =
+                        (preferredCutKey && postCuts.find((c) => c.key === preferredCutKey)) ||
+                        postCuts.find((c) => c.key === 'normal') ||
+                        postCuts[0] ||
+                        null;
+                      const activeCutKey = selectedCut?.key || 'normal';
+                      const activeCutLabel = selectedCut?.label || 'Normal';
+                      const isDrafted = isCutDrafted(post, activeCutKey);
+                      const isPosted = isCutPosted(post, activeCutKey);
+                      const activeCopy = getPostCopy(post, activeCutKey);
                       const hasEditorPlan = editorSlugs.has(activeProduct.slug);
 
                       return (
@@ -315,7 +411,7 @@ export function BoardPage() {
                           key={post.id}
                           className={cn(
                             'rounded-2xl border border-zinc-800/90 bg-zinc-900/60 p-3.5 sm:p-4 space-y-3 transition-opacity',
-                            post.posted && 'opacity-60'
+                            isPosted && 'opacity-60'
                           )}
                         >
                           {/* Top Row: Posted Checkbox + Filename + Draft Badge */}
@@ -323,11 +419,11 @@ export function BoardPage() {
                             <label className="flex items-center gap-2.5 cursor-pointer min-w-0">
                               <input
                                 type="checkbox"
-                                checked={Boolean(post.posted)}
+                                checked={isPosted}
                                 onChange={async (e) => {
                                   const checked = e.target.checked;
                                   const nextPosts = activeProduct.posts.map((x) =>
-                                    x.id === post.id ? { ...x, posted: checked } : x
+                                    x.id === post.id ? setCutPosted(x, activeCutKey, checked) : x
                                   );
                                   const ok = await updateProductFields(activeProduct, {
                                     posts: nextPosts,
@@ -335,8 +431,8 @@ export function BoardPage() {
                                   if (ok) {
                                     toast.success(
                                       checked
-                                        ? `Marked #${post.index} posted`
-                                        : `Unmarked #${post.index}`
+                                        ? `Marked #${post.index} (${activeCutLabel}) posted`
+                                        : `Unmarked #${post.index} (${activeCutLabel})`
                                     );
                                   }
                                 }}
@@ -345,7 +441,7 @@ export function BoardPage() {
                               <span
                                 className={cn(
                                   'text-xs font-mono truncate',
-                                  post.posted ? 'line-through text-zinc-500' : 'text-zinc-200'
+                                  isPosted ? 'line-through text-zinc-500' : 'text-zinc-200'
                                 )}
                               >
                                 #{post.index} · {post.videoFilename}
@@ -355,18 +451,26 @@ export function BoardPage() {
                             <span
                               className={cn(
                                 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold border',
-                                isUploading
+                                isActiveUpload
                                   ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                  : isQueuedUpload
+                                  ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                  : isPosted
+                                  ? 'bg-violet-500/15 text-violet-300 border-violet-500/30'
                                   : isDrafted
                                   ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                                   : 'bg-zinc-800/90 text-zinc-400 border-zinc-700'
                               )}
                             >
-                              {isUploading
+                              {isActiveUpload
                                 ? 'Uploading...'
+                                : isQueuedUpload
+                                ? `Queued #${queuePosition + 1}`
+                                : isPosted
+                                ? `${activeCutLabel} Posted ✓`
                                 : isDrafted
-                                ? 'In Drafts ✓'
-                                : 'Not Uploaded'}
+                                ? `${activeCutLabel} In Drafts ✓`
+                                : `${activeCutLabel} Not Uploaded`}
                             </span>
                           </div>
 
@@ -421,12 +525,49 @@ export function BoardPage() {
                             )}
 
                             <div className="flex-1 min-w-0 space-y-2.5">
+                              {postCuts.length > 1 && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[11px] text-zinc-400">Cut:</span>
+                                  {postCuts.map((cut) => {
+                                    const active = selectedCut?.key === cut.key;
+                                    const cutPosted = isCutPosted(post, cut.key);
+                                    const cutDrafted = isCutDrafted(post, cut.key);
+                                    return (
+                                      <button
+                                        key={cut.key}
+                                        type="button"
+                                        disabled={isUploading}
+                                        onClick={() =>
+                                          setSelectedCutByPost((prev) => ({
+                                            ...prev,
+                                            [postUploadKey]: cut.key,
+                                          }))
+                                        }
+                                        className={cn(
+                                          'px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors',
+                                          active
+                                            ? 'bg-zinc-100 text-zinc-950 border-zinc-100 font-semibold'
+                                            : cutPosted
+                                            ? 'bg-violet-500/10 text-violet-300 border-violet-500/30 hover:border-violet-400'
+                                            : cutDrafted
+                                            ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:border-emerald-400'
+                                            : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-zinc-200'
+                                        )}
+                                      >
+                                        {cut.label}
+                                        {cutPosted ? ' ✓' : cutDrafted ? ' · Draft' : ''}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
                               <div className="rounded-xl bg-zinc-950/75 border border-zinc-800/80 p-3 space-y-1.5">
                                 <p className="text-xs sm:text-sm leading-relaxed text-zinc-100">
-                                  {post.caption}
+                                  {activeCopy.caption}
                                 </p>
                                 <p className="text-[11px] sm:text-xs font-mono text-zinc-400 break-words">
-                                  {post.hashtags}
+                                  {activeCopy.hashtags}
                                 </p>
                               </div>
 
@@ -436,10 +577,12 @@ export function BoardPage() {
                                   size="sm"
                                   onClick={async () => {
                                     const ok = await copyToClipboard(
-                                      `${post.caption}\n\n${post.hashtags}`
+                                      `${activeCopy.caption}\n\n${activeCopy.hashtags}`
                                     );
                                     toast.success(
-                                      ok ? 'Copied caption + hashtags' : 'Select text to copy'
+                                      ok
+                                        ? `Copied ${selectedCut?.label || 'Normal'} caption + hashtags`
+                                        : 'Select text to copy'
                                     );
                                   }}
                                 >
@@ -447,22 +590,24 @@ export function BoardPage() {
                                   <span>Copy Caption</span>
                                 </Button>
 
-                                {defaultCut && (
+                                {selectedCut && (
                                   <Button
-                                    variant="emerald"
+                                    variant={isDrafted ? 'outline' : 'emerald'}
                                     size="sm"
                                     disabled={isUploading}
                                     onClick={() =>
-                                      triggerDirectDraftUpload(activeProduct, post, defaultCut)
+                                      triggerDirectDraftUpload(activeProduct, post, selectedCut)
                                     }
                                   >
                                     <Upload className="w-3.5 h-3.5" />
                                     <span>
-                                      {isUploading
+                                      {isActiveUpload
                                         ? 'Uploading...'
+                                        : isQueuedUpload
+                                        ? `Queued #${queuePosition + 1}`
                                         : isDrafted
-                                        ? 'Re-upload Draft'
-                                        : 'Upload to Draft'}
+                                        ? `Re-upload ${selectedCut.label}`
+                                        : `Upload ${selectedCut.label} to Draft`}
                                     </span>
                                   </Button>
                                 )}
@@ -495,50 +640,72 @@ export function BoardPage() {
               ))}
             </div>
           ) : (
-            <div className="space-y-6">
-              {groupedThumbs.length === 0 ? (
-                <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">
-                  No thumbnails generated for this filter yet.
+            <div className="space-y-4">
+              <input
+                ref={thumbFileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                className="hidden"
+                onChange={(e) => void handleUploadThumbnails(e.target.files)}
+              />
+              <section className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    All Thumbnails ({(activeProduct.thumbnails || []).length})
+                  </h3>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={uploadingThumb}
+                    onClick={() => thumbFileInputRef.current?.click()}
+                  >
+                    {uploadingThumb ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <span>{uploadingThumb ? 'Uploading...' : 'Upload Thumbnail'}</span>
+                  </Button>
                 </div>
-              ) : (
-                groupedThumbs.map(({ label, thumbs }) => (
-                  <section key={label} className="space-y-2.5">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                      {label}
-                    </h3>
-                    {/* Strictly 3 thumbnails in a row on mobile and desktop */}
-                    <div className="grid grid-cols-3 gap-2 sm:gap-3">
-                      {thumbs.map((thumb) => (
-                        <button
-                          key={thumb.id}
-                          type="button"
-                          onClick={() => setActiveThumb(thumb)}
-                          style={{ aspectRatio: '9 / 16' }}
-                          className={cn(
-                            'relative w-full rounded-xl border border-zinc-800 bg-zinc-950 overflow-hidden group focus:outline-none focus:ring-2 focus:ring-amber-400 transition',
-                            thumb.used && 'opacity-60'
-                          )}
-                        >
-                          <img
-                            src={thumb.imageUrl}
-                            alt={thumb.filename}
-                            loading="lazy"
-                            className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-200"
-                          />
-                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-black/65 text-zinc-100 backdrop-blur-sm">
-                            #{thumb.index}
+
+                {(activeProduct.thumbnails || []).length === 0 ? (
+                  <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-6 text-center text-xs text-zinc-400">
+                    No thumbnails yet. Click Upload Thumbnail to add one.
+                  </div>
+                ) : (
+                  /* Strictly 3 thumbnails in a row on mobile and desktop */
+                  <div className="grid grid-cols-3 gap-2 sm:gap-3">
+                    {activeProduct.thumbnails.map((thumb) => (
+                      <button
+                        key={thumb.id}
+                        type="button"
+                        onClick={() => setActiveThumb(thumb)}
+                        style={{ aspectRatio: '9 / 16' }}
+                        className={cn(
+                          'relative w-full rounded-xl border border-zinc-800 bg-zinc-950 overflow-hidden group focus:outline-none focus:ring-2 focus:ring-amber-400 transition',
+                          thumb.used && 'opacity-60'
+                        )}
+                      >
+                        <img
+                          src={thumb.imageUrl}
+                          alt={thumb.filename}
+                          loading="lazy"
+                          className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-200"
+                        />
+                        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-black/65 text-zinc-100 backdrop-blur-sm">
+                          #{thumb.index}
+                        </span>
+                        {thumb.used && (
+                          <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-md bg-emerald-500 text-zinc-950 shadow flex items-center justify-center">
+                            <Check className="w-3 h-3 stroke-[3]" />
                           </span>
-                          {thumb.used && (
-                            <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-md bg-emerald-500 text-zinc-950 shadow flex items-center justify-center">
-                              <Check className="w-3 h-3 stroke-[3]" />
-                            </span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                ))
-              )}
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
             </div>
           )}
         </main>
@@ -557,6 +724,8 @@ export function BoardPage() {
       <ThumbnailDialog
         product={activeProduct}
         thumb={activeThumb}
+        thumbs={activeProduct?.thumbnails || []}
+        onSelectThumb={setActiveThumb}
         open={Boolean(activeThumb)}
         onOpenChange={(open) => {
           if (!open) setActiveThumb(null);

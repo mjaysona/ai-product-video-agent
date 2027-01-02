@@ -18,7 +18,7 @@ To ensure the user **never has to scroll up in a long chat** to find captions ag
 
 1. Run `python tiktok_upload.py --list-accounts` (or check configured `TIKTOK_DISPLAY_NAME_<n>` in `.env` — never print tokens or delete `.env`) to confirm every target account's `display_name` (e.g., Account 1: **Armando**, Account 2: **Jayson**, Account 3: **Mary Jane**).
 2. Read the product's final video context (`temp/<product>_plans/*.json`, `scene-analysis.json`, and/or `final-video-analysis.json`) so every caption accurately reflects what is visibly demonstrated in each cut.
-3. Match the **9 account styles** (one caption per style; when flexible `Short`, `Normal`, and `Long` duration tiers exist, map to the primary **`Normal`** cut by default while keeping `Short` and `Long` linked via `dashboard/sync_board_catalog.py` so the user can switch durations in Creator Studio Board).
+3. Match the **9 account styles** and **all 3 duration tiers (`Short`, `Normal`, `Long`)** — every single cut gets its own distinct caption and 5 lowercase hashtags stored in `captionsByDuration` (`short`, `normal`, `long`), while keeping `caption` / `hashtags` on the post mapped to `Normal` as the default fallback for Creator Studio Board.
 4. Confirm language: **Taglish (default)** unless the user requested **English** or **Filipino**.
 
 ---
@@ -38,16 +38,16 @@ To ensure the user **never has to scroll up in a long chat** to find captions ag
      - *"Parang biglang nag-upgrade yung buong ootd ko kahit basic shirt lang suot ko dito!"*
      - *"Sobrang gusto ko yung structured shape niya kasi hindi nawawala sa porma kahit puno ng gamit."*
      - **NEVER** lean on a repetitive catchphrase or formula (do NOT slap `"hihi"` onto multiple captions or start every line with `"Ang ..."` — use `"hihi"` sparingly if at all, at most once in a batch, and keep every caption sounding freshly texted by a real person).
-3. **Distinct per video:**
-   - When generating captions for multiple videos (e.g., 9 cuts across 3 accounts), make every single caption uniquely worded with different sentence openings, endings, and visual hooks. Never invent unverified product specs or claims.
+3. **Distinct per video AND per duration (`Short`, `Normal`, `Long`):**
+   - When generating captions for multiple videos (e.g., 9 styles x 3 duration tiers = 27 unique captions), make every single caption uniquely worded with different sentence openings, endings, and visual hooks. Tailor **Short** captions to punchy quick-scroll hooks, **Normal** captions to balanced everyday takeaways, and **Long** captions to full-tour/detail curiosity. Never invent unverified product specs or claims.
 4. **Relevant hashtags (max 5, strictly all lowercase):**
-   - Place **up to 5** targeted, all-lowercase hashtags after one blank line below the caption, combining product/item type, feature/use-case, and relevant discovery tags (e.g., `#brownslingbag #everydaycarry #bagfinds #ootdph #budolfinds`).
+   - Place **up to 5** targeted, all-lowercase hashtags after one blank line below the caption, combining product/item type, feature/use-case, and relevant discovery tags (e.g., `#brownslingbag #everydaycarry #bagfinds #ootdph #budolfinds`). Vary the hashtag set across `Short`, `Normal`, and `Long` cuts so each duration has a fresh discovery mix.
 
 ---
 
 ## 3. Zero-Scroll Delivery (JSON + Pinned `captions_board.html` + Drive `Captions.txt`)
 
-1. **Save structured JSON:** Write `temp/<product_slug>_tiktok_post.json` containing `product`, `language`, and `posts[]` (`index`, `account`, `display_name`, `video_path`, `caption`, `hashtags`, `full_post_text`).
+1. **Save structured JSON:** Write `temp/<product_slug>_tiktok_post.json` containing `product`, `language`, and `posts[]` (`index`, `account`, `display_name`, `video_path`, `caption`, `hashtags`, `full_post_text`, and `captionsByDuration: { short: { caption, hashtags }, normal: { caption, hashtags }, long: { caption, hashtags } }`).
 2. **Update the pinned Antigravity sidebar copy-board (`captions_board.html`):**
    - Scan all `temp/*_tiktok_post.json` files for the session's products (newest product first) and write `<Artifact Directory Path>/captions_board.html` using the native `write_to_file` tool with:
      - `Overwrite: true`

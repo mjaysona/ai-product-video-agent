@@ -29,6 +29,12 @@ interface BannerState {
   showOpenBrowser: boolean;
 }
 
+export interface DraftUploadRequest {
+  product: Product;
+  post: PostItem;
+  selectedCut?: DurationCut | null;
+}
+
 interface StudioContextValue {
   user: User | null;
   authReady: boolean;
@@ -50,11 +56,15 @@ interface StudioContextValue {
   setTikTokModalOpen: (open: boolean) => void;
   openTikTokModal: () => Promise<void>;
   uploadingKeys: Set<string>;
+  activeUploadKey: string | null;
+  queuedUploadKeys: string[];
   triggerDirectDraftUpload: (
     product: Product,
     post: PostItem,
     selectedCut?: DurationCut | null
   ) => Promise<void>;
+  enqueueBatchDraftUploads: (items: DraftUploadRequest[]) => Promise<number>;
+  clearUploadQueue: () => void;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -81,7 +91,25 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [firestoreProducts, setFirestoreProducts] = useState<Product[] | null>(null);
   const [banner, setBannerState] = useState<BannerState | null>(null);
   const [tiktokModalOpen, setTikTokModalOpen] = useState(false);
-  const [uploadingKeys, setUploadingKeys] = useState<Set<string>>(() => new Set());
+  const [activeUploadKey, setActiveUploadKey] = useState<string | null>(null);
+  const [queuedUploadKeys, setQueuedUploadKeys] = useState<string[]>([]);
+  const uploadQueueRef = useRef<
+    Array<{
+      key: string;
+      productDocId: string;
+      product: Product;
+      post: PostItem;
+      cut: DurationCut;
+    }>
+  >([]);
+  const activeUploadKeyRef = useRef<string | null>(null);
+  const isProcessingQueueRef = useRef(false);
+
+  const uploadingKeys = useMemo(() => {
+    const next = new Set<string>(queuedUploadKeys);
+    if (activeUploadKey) next.add(activeUploadKey);
+    return next;
+  }, [activeUploadKey, queuedUploadKeys]);
 
   const isAllowed = accessStatus === 'allowed';
   const catalogQuery = useCatalogPreviewQuery(isAllowed);
@@ -318,64 +346,155 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     [ensureSignedIn, fetchProductsFromServer, getIdToken, previewCatalog]
   );
 
+  const processUploadQueue = useCallback(async () => {
+    if (isProcessingQueueRef.current) return;
+    isProcessingQueueRef.current = true;
+    try {
+      while (uploadQueueRef.current.length > 0) {
+        const next = uploadQueueRef.current.shift()!;
+        activeUploadKeyRef.current = next.key;
+        setActiveUploadKey(next.key);
+        setQueuedUploadKeys(uploadQueueRef.current.map((item) => item.key));
+
+        const remainingAfter = uploadQueueRef.current.length;
+        const suffix = remainingAfter > 0 ? ` (${remainingAfter} more queued)` : '';
+        const toastId = toast.loading(
+          `Uploading #${next.post.index} (${next.cut.label}) to ${next.post.displayName}...${suffix}`
+        );
+
+        try {
+          await uploadDraftMutation.mutateAsync({
+            productDocId: next.productDocId,
+            postId: next.post.id,
+            account: next.post.account,
+            driveFileId: next.cut.fileId,
+            durationKey: next.cut.key,
+          });
+          clearBanner();
+          toast.success(
+            `Uploaded #${next.post.index} (${next.cut.label}) to ${next.post.displayName}'s drafts`,
+            { id: toastId }
+          );
+          void fetchProductsFromServer();
+        } catch (err) {
+          const upErr = err as UploadDraftError;
+          if (upErr.code === 'tiktok_not_connected') {
+            toast.error(`Connect ${next.post.displayName}'s TikTok account first`, { id: toastId });
+            uploadQueueRef.current = uploadQueueRef.current.filter(
+              (item) => item.post.account !== next.post.account
+            );
+            setQueuedUploadKeys(uploadQueueRef.current.map((item) => item.key));
+            void openTikTokModal();
+          } else if (upErr.code === 'spam_risk_too_many_pending_share') {
+            toast.error(upErr.message || 'TikTok draft inbox limit reached', { id: toastId });
+            uploadQueueRef.current = uploadQueueRef.current.filter(
+              (item) => item.post.account !== next.post.account
+            );
+            setQueuedUploadKeys(uploadQueueRef.current.map((item) => item.key));
+            setBanner(upErr.message || 'TikTok draft inbox limit reached.', false);
+          } else {
+            toast.error(upErr.message || `Upload failed for #${next.post.index}`, { id: toastId });
+            setBanner(upErr.message || 'Could not upload draft directly.', false);
+          }
+        } finally {
+          activeUploadKeyRef.current = null;
+          setActiveUploadKey(null);
+        }
+
+        if (uploadQueueRef.current.length > 0) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        }
+      }
+    } finally {
+      isProcessingQueueRef.current = false;
+      activeUploadKeyRef.current = null;
+      setActiveUploadKey(null);
+      setQueuedUploadKeys(uploadQueueRef.current.map((item) => item.key));
+    }
+  }, [clearBanner, fetchProductsFromServer, openTikTokModal, setBanner, uploadDraftMutation]);
+
+  const enqueueBatchDraftUploads = useCallback(
+    async (items: DraftUploadRequest[]): Promise<number> => {
+      if (!items.length) return 0;
+      const signedUser = await ensureSignedIn();
+      if (!signedUser) return 0;
+
+      const existingKeys = new Set<string>(uploadQueueRef.current.map((q) => q.key));
+      if (activeUploadKeyRef.current) existingKeys.add(activeUploadKeyRef.current);
+
+      let addedCount = 0;
+      let missingFileCount = 0;
+
+      for (const { product, post, selectedCut = null } of items) {
+        const cuts = getPostDurations(post);
+        const cut =
+          selectedCut ||
+          cuts.find((c) => c.key === 'normal') ||
+          cuts[0] ||
+          (post.driveFileId
+            ? { key: 'normal' as const, label: 'Normal', fileId: post.driveFileId }
+            : null);
+
+        if (!cut || !cut.fileId) {
+          missingFileCount += 1;
+          continue;
+        }
+
+        const key = `${product.slug}::${post.id}`;
+        if (existingKeys.has(key)) continue;
+
+        existingKeys.add(key);
+        uploadQueueRef.current.push({
+          key,
+          productDocId: product._docId || docIdFor(signedUser.uid, product.slug),
+          product,
+          post,
+          cut,
+        });
+        addedCount += 1;
+      }
+
+      if (addedCount === 0) {
+        if (missingFileCount > 0) {
+          toast.error('No video file available for the selected item.');
+        }
+        return 0;
+      }
+
+      setQueuedUploadKeys(uploadQueueRef.current.map((item) => item.key));
+
+      if (addedCount > 1) {
+        toast.info(`Queued ${addedCount} videos to upload one-by-one`);
+      } else if (isProcessingQueueRef.current) {
+        const queuedPost = items[0]?.post;
+        toast.info(
+          queuedPost
+            ? `Queued #${queuedPost.index} (${queuedPost.displayName}) — waiting for current upload`
+            : 'Added to sequential upload queue'
+        );
+      }
+
+      void processUploadQueue();
+      return addedCount;
+    },
+    [ensureSignedIn, processUploadQueue]
+  );
+
   const triggerDirectDraftUpload = useCallback(
     async (product: Product, post: PostItem, selectedCut: DurationCut | null = null) => {
-      const signedUser = await ensureSignedIn();
-      if (!signedUser) return;
-      const cuts = getPostDurations(post);
-      const cut =
-        selectedCut ||
-        cuts.find((c) => c.key === 'normal') ||
-        cuts[0] ||
-        (post.driveFileId ? { key: 'normal' as const, label: 'Normal', fileId: post.driveFileId } : null);
-
-      if (!cut || !cut.fileId) {
-        toast.error('No video file available for this item.');
-        return;
-      }
-
-      const key = `${product.slug}::${post.id}`;
-      setUploadingKeys((prev) => {
-        if (prev.has(key)) return prev;
-        const next = new Set(prev);
-        next.add(key);
-        return next;
-      });
-      const toastId = toast.loading(`Uploading #${post.index} (${cut.label}) to ${post.displayName}...`);
-
-      try {
-        const productDocId = product._docId || docIdFor(signedUser.uid, product.slug);
-        await uploadDraftMutation.mutateAsync({
-          productDocId,
-          postId: post.id,
-          account: post.account,
-          driveFileId: cut.fileId,
-          durationKey: cut.key,
-        });
-        clearBanner();
-        toast.success(`Uploaded #${post.index} (${cut.label}) to ${post.displayName}'s drafts`, {
-          id: toastId,
-        });
-        void fetchProductsFromServer();
-      } catch (err) {
-        const upErr = err as UploadDraftError;
-        if (upErr.code === 'tiktok_not_connected') {
-          toast.error('Connect your TikTok accounts first', { id: toastId });
-          await openTikTokModal();
-        } else {
-          toast.error(upErr.message || 'Upload failed', { id: toastId });
-          setBanner(upErr.message || 'Could not upload draft directly.', false);
-        }
-      } finally {
-        setUploadingKeys((prev) => {
-          const next = new Set(prev);
-          next.delete(key);
-          return next;
-        });
-      }
+      await enqueueBatchDraftUploads([{ product, post, selectedCut }]);
     },
-    [clearBanner, ensureSignedIn, fetchProductsFromServer, openTikTokModal, setBanner, uploadDraftMutation]
+    [enqueueBatchDraftUploads]
   );
+
+  const clearUploadQueue = useCallback(() => {
+    const cleared = uploadQueueRef.current.length;
+    uploadQueueRef.current = [];
+    setQueuedUploadKeys([]);
+    if (cleared > 0) {
+      toast.info(`Removed ${cleared} pending ${cleared === 1 ? 'upload' : 'uploads'} from queue`);
+    }
+  }, []);
 
   const products = isAllowed
     ? firestoreProducts && firestoreProducts.length > 0
@@ -405,20 +524,28 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       setTikTokModalOpen,
       openTikTokModal,
       uploadingKeys,
+      activeUploadKey,
+      queuedUploadKeys,
       triggerDirectDraftUpload,
+      enqueueBatchDraftUploads,
+      clearUploadQueue,
     }),
     [
       accessStatus,
+      activeUploadKey,
       authReady,
       banner,
       catalogQuery.isLoading,
       clearBanner,
+      clearUploadQueue,
       deniedEmail,
       editorSlugs,
+      enqueueBatchDraftUploads,
       ensureSignedIn,
       getIdToken,
       openTikTokModal,
       products,
+      queuedUploadKeys,
       setBanner,
       signOutUser,
       tiktokModalOpen,

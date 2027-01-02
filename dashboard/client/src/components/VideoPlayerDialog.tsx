@@ -15,7 +15,7 @@ import { toast } from 'sonner';
 import { Dialog, DialogContent } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button';
 import { useStudio } from '@/context/StudioContext';
-import { cn, copyToClipboard, fmtTime, getPostDurations } from '@/lib/utils';
+import { cn, copyToClipboard, fmtTime, getPostCopy, getPostDurations } from '@/lib/utils';
 import type { DurationCut, PostItem, Product } from '@/types/studio';
 
 interface VideoPlayerDialogProps {
@@ -315,8 +315,13 @@ export function VideoPlayerDialog({
                 variant="primary"
                 size="xs"
                 onClick={async () => {
-                  const ok = await copyToClipboard(`${post.caption}\n\n${post.hashtags}`);
-                  toast.success(ok ? 'Copied caption + hashtags' : 'Select text to copy');
+                  const copy = getPostCopy(post, activeCut?.key || 'normal');
+                  const ok = await copyToClipboard(`${copy.caption}\n\n${copy.hashtags}`);
+                  toast.success(
+                    ok
+                      ? `Copied ${activeCut?.label || 'Normal'} caption + hashtags`
+                      : 'Select text to copy'
+                  );
                 }}
               >
                 <Copy className="w-3 h-3" />

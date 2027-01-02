@@ -364,30 +364,11 @@ app.get('/api/catalog/preview', requireAllowedUser, (_req, res) => {
   });
 });
 
-// Board products stored in PostgreSQL (auto-seeds missing initialCatalog items for the signed-in user)
+// Board products stored in PostgreSQL
 app.get('/api/products', requireAllowedUser, async (req, res) => {
   try {
     const ownerId = String(req.studioAuth.decoded?.uid || req.studioAuth.email);
-    let docs = await db.listProductsByOwner(ownerId);
-    const existingSlugs = new Set(docs.map((d) => d.slug));
-    const missing = initialCatalog.filter((item) => !existingSlugs.has(item.slug || item.id));
-    for (const item of missing) {
-      const slug = item.slug || item.id || '';
-      const docId = `${ownerId}_${slug}`;
-      const seeded = await db.upsertProductDoc(docId, ownerId, slug, {
-        ownerId,
-        slug,
-        name: item.name,
-        language: item.language || 'Taglish',
-        videoFolderId: item.videoFolderId || '',
-        thumbFolderId: item.thumbFolderId || '',
-        used: Boolean(item.used),
-        posts: item.posts || [],
-        thumbnails: item.thumbnails || [],
-        updatedAt: new Date().toISOString(),
-      });
-      docs.push(seeded);
-    }
+    const docs = await db.listProductsByOwner(ownerId);
 
     const orderMap = new Map(initialCatalog.map((c, idx) => [c.slug || c.id, idx]));
     docs.sort((a, b) => {
@@ -451,23 +432,83 @@ app.get('/api/editor/plans/:slug', requireAllowedUser, (req, res) => {
   return res.json(editorPlans[slug]);
 });
 
-// Direct native thumbnail download (allowlisted users only)
-app.get('/api/thumbnails/:slug/:filename', requireAllowedUser, (req, res) => {
+// Direct native thumbnail serve/download (local bundled or R2-uploaded; allowlisted users only)
+app.get('/api/thumbnails/:slug/:filename', requireAllowedUser, async (req, res) => {
   const slug = String(req.params.slug || '');
   const filename = String(req.params.filename || '');
-  if (!/^[a-z0-9_-]+$/.test(slug) || !/^[A-Za-z0-9_.-]+\.jpg$/i.test(filename)) {
+  if (!/^[a-z0-9_-]+$/.test(slug) || !/^[A-Za-z0-9_.-]+\.(jpe?g|png|webp)$/i.test(filename)) {
     return res.status(400).json({ error: 'Invalid thumbnail path.' });
   }
   const filePath = path.join(__dirname, 'public', 'media', 'thumbnails', slug, filename);
-  if (!fs.existsSync(filePath)) {
+  if (fs.existsSync(filePath)) {
+    const ext = path.extname(filename).toLowerCase();
+    const mime =
+      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (req.query.download === '1' || req.query.download === 'true') {
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    }
+    return res.sendFile(filePath);
+  }
+  try {
+    const obj = await r2.getImageObject(`thumbnails/${slug}/${filename}`);
+    if (!obj) {
+      return res.status(404).json({ error: 'Thumbnail not found.' });
+    }
+    res.setHeader('Content-Type', obj.mimeType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    if (req.query.download === '1' || req.query.download === 'true') {
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    }
+    return res.send(obj.buffer);
+  } catch (err) {
+    console.error('Thumbnail R2 fetch error:', err);
     return res.status(404).json({ error: 'Thumbnail not found.' });
   }
-  res.setHeader('Content-Type', 'image/jpeg');
-  res.setHeader('Cache-Control', 'private, no-store');
-  if (req.query.download === '1' || req.query.download === 'true') {
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+});
+
+// Upload a custom thumbnail to Cloudflare R2 (allowlisted users only)
+app.post('/api/thumbnails/:slug/upload', requireAllowedUser, async (req, res) => {
+  try {
+    const slug = String(req.params.slug || '');
+    if (!/^[a-z0-9_-]+$/.test(slug)) {
+      return res.status(400).json({ error: 'Invalid product slug.' });
+    }
+    const rawName = String(req.body?.filename || 'thumbnail.jpg');
+    const mimeType = String(req.body?.mimeType || 'image/jpeg').toLowerCase();
+    const dataBase64 = String(req.body?.dataBase64 || '').replace(/^data:[^;]+;base64,/, '');
+    if (!dataBase64) {
+      return res.status(400).json({ error: 'Missing image data.' });
+    }
+    const allowedMimes = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+    if (!allowedMimes.has(mimeType)) {
+      return res.status(400).json({ error: 'Only JPG, PNG, and WebP images are supported.' });
+    }
+    const buffer = Buffer.from(dataBase64, 'base64');
+    if (!buffer.length || buffer.length > 10 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Image must be under 10 MB.' });
+    }
+    const ext =
+      mimeType === 'image/png' ? '.png' : mimeType === 'image/webp' ? '.webp' : '.jpg';
+    const stem =
+      rawName
+        .replace(/\.[^.]+$/, '')
+        .replace(/[^A-Za-z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 60) || 'thumb';
+    const safeFilename = `${stem}_${Date.now()}${ext}`;
+    await r2.putImageObject(`thumbnails/${slug}/${safeFilename}`, mimeType, buffer);
+    const url = `/api/thumbnails/${slug}/${safeFilename}`;
+    return res.status(201).json({
+      filename: safeFilename,
+      imageUrl: url,
+      downloadUrl: url,
+    });
+  } catch (err) {
+    console.error('Thumbnail upload error:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to upload thumbnail.' });
   }
-  return res.sendFile(filePath);
 });
 
 function buildBoundedRangeHeader(rawRange) {
@@ -492,7 +533,34 @@ function buildBoundedRangeHeader(rawRange) {
 // Stream allowlisted Google Drive MP4s in bounded <= 4 MiB HTTP 206 chunks (allowlisted users only)
 app.get('/api/videos/stream/:driveFileId', requireAllowedUser, async (req, res) => {
   const driveFileId = String(req.params.driveFileId || '');
-  if (!/^[A-Za-z0-9_-]+$/.test(driveFileId) || !allowedDriveVideoIds.has(driveFileId)) {
+  if (!/^[A-Za-z0-9_-]+$/.test(driveFileId)) {
+    return res.status(404).json({ error: 'Video not found.' });
+  }
+  let isAllowed = allowedDriveVideoIds.has(driveFileId);
+  if (!isAllowed) {
+    try {
+      const ownerId = String(req.studioAuth.decoded?.uid || req.studioAuth.email);
+      const userProducts = await db.listProductsByOwner(ownerId);
+      for (const prod of userProducts) {
+        for (const post of prod.posts || []) {
+          if (
+            post.driveFileId === driveFileId ||
+            post.shortDriveFileId === driveFileId ||
+            post.normalDriveFileId === driveFileId ||
+            post.longDriveFileId === driveFileId
+          ) {
+            isAllowed = true;
+            allowedDriveVideoIds.add(driveFileId);
+            break;
+          }
+        }
+        if (isAllowed) break;
+      }
+    } catch (_err) {
+      // fall through to 404
+    }
+  }
+  if (!isAllowed) {
     return res.status(404).json({ error: 'Video not found.' });
   }
 
@@ -666,7 +734,39 @@ async function ensureValidTikTokAccessToken(account, forceRefresh = false) {
   return { accessToken: nextAccess, displayName: fetchedName };
 }
 
-async function buildTikTokStatusPayload() {
+function getTikTokCallbackUrl(req) {
+  const proto = process.env.K_SERVICE
+    ? 'https'
+    : String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+  if (!host) return DEFAULT_REDIRECT_URI;
+  return `${proto}://${host}/api/tiktok/callback`;
+}
+
+async function signTikTokOAuthState(acctId) {
+  const secret = await getSessionSecret();
+  const exp = Math.floor(Date.now() / 1000) + 15 * 60;
+  const payload = `${acctId}.${exp}`;
+  const sig = crypto.createHmac('sha256', secret).update(`tiktok_oauth:${payload}`).digest('hex').slice(0, 32);
+  return `${payload}.${sig}`;
+}
+
+async function verifyTikTokOAuthState(stateRaw) {
+  const parts = String(stateRaw || '').trim().split('.');
+  if (parts.length !== 3) return null;
+  const [acctId, expStr, sig] = parts;
+  if (!/^[a-z0-9_-]{1,16}$/i.test(acctId) || !/^\d+$/.test(expStr)) return null;
+  const exp = Number(expStr);
+  if (exp < Math.floor(Date.now() / 1000)) return null;
+  const secret = await getSessionSecret();
+  const expected = crypto.createHmac('sha256', secret).update(`tiktok_oauth:${acctId}.${expStr}`).digest('hex').slice(0, 32);
+  if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+    return null;
+  }
+  return normalizeAccountId(acctId);
+}
+
+async function buildTikTokStatusPayload(req = null) {
   const { clientKey, clientSecret } = await getTikTokAppConfig();
   const hasClientCredentials = Boolean(clientKey && clientSecret);
   const docs = await db.listTikTokAccountDocs();
@@ -705,10 +805,24 @@ async function buildTikTokStatusPayload() {
     a.account.localeCompare(b.account, undefined, { numeric: true })
   );
   const connectedCount = accounts.filter((a) => a.connected).length;
+  const callbackUrl = req ? getTikTokCallbackUrl(req) : DEFAULT_REDIRECT_URI;
+  const authorizeUrl = clientKey
+    ? `https://www.tiktok.com/v2/auth/authorize/?client_key=${encodeURIComponent(clientKey)}&scope=${encodeURIComponent('user.info.basic,video.upload')}&response_type=code&redirect_uri=${encodeURIComponent(callbackUrl)}`
+    : '';
+  const authorizeUrls = {};
+  if (authorizeUrl) {
+    for (const acc of accounts) {
+      const signedState = await signTikTokOAuthState(acc.account);
+      authorizeUrls[acc.account] = `${authorizeUrl}&state=${encodeURIComponent(signedState)}`;
+    }
+  }
 
   return {
     ok: true,
     hasClientCredentials,
+    authorizeUrl,
+    authorizeUrls,
+    callbackUrl,
     connectedCount,
     totalAccounts: accounts.length,
     accounts,
@@ -735,11 +849,73 @@ function computeChunkPlan(videoSize) {
 app.get('/api/tiktok/status', async (req, res) => {
   try {
     await verifyOwner(req);
-    const payload = await buildTikTokStatusPayload();
+    const payload = await buildTikTokStatusPayload(req);
     return res.json(payload);
   } catch (err) {
     const status = err.status || 401;
     return res.status(status).json({ error: err.message || 'Unauthorized.' });
+  }
+});
+
+// Automatic 1-tap TikTok OAuth v2 callback (exchanges code & persists tokens straight into PostgreSQL)
+app.get('/api/tiktok/callback', async (req, res) => {
+  const errCode = String(req.query?.error || '').trim();
+  const errDesc = String(req.query?.error_description || '').trim();
+  if (errCode) {
+    const msg = errDesc || errCode;
+    return res.redirect(`/?tiktok_error=${encodeURIComponent(msg)}`);
+  }
+
+  const authCode = String(req.query?.code || '').trim();
+  const stateRaw = String(req.query?.state || '').trim();
+  if (!authCode || !stateRaw) {
+    return res.redirect(`/?tiktok_error=${encodeURIComponent('Missing TikTok authorization code or state.')}`);
+  }
+
+  try {
+    const acctId = await verifyTikTokOAuthState(stateRaw);
+    if (!acctId) {
+      return res.redirect(`/?tiktok_error=${encodeURIComponent('TikTok authorization link expired. Please tap Reconnect again.')}`);
+    }
+
+    const { clientKey, clientSecret } = await getTikTokAppConfig();
+    if (!clientKey || !clientSecret) {
+      return res.redirect(`/?tiktok_error=${encodeURIComponent('TikTok Client Key/Secret not configured.')}`);
+    }
+
+    const callbackUrl = getTikTokCallbackUrl(req);
+    const tokenResp = await fetch(TIKTOK_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_key: clientKey,
+        client_secret: clientSecret,
+        code: authCode,
+        grant_type: 'authorization_code',
+        redirect_uri: callbackUrl,
+      }),
+    });
+    const tokenJson = await tokenResp.json();
+    if (!tokenJson.access_token) {
+      const errMsg = tokenJson.error_description || tokenJson.error || 'TikTok code exchange failed.';
+      console.error(`TikTok callback exchange failed for account ${acctId}:`, errMsg);
+      return res.redirect(`/?tiktok_error=${encodeURIComponent(errMsg)}`);
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const defaultNames = { '1': 'Armando', '2': 'Jayson', '3': 'Mary Jane' };
+    const displayName = (await fetchTikTokDisplayName(tokenJson.access_token)) || defaultNames[acctId] || `Account ${acctId}`;
+    await saveTikTokAccountRecord(acctId, {
+      accessToken: tokenJson.access_token,
+      refreshToken: tokenJson.refresh_token || '',
+      expiresAt: typeof tokenJson.expires_in === 'number' ? nowSec + Math.floor(tokenJson.expires_in) : 0,
+      displayName,
+    });
+
+    return res.redirect(`/?tiktok_connected=${encodeURIComponent(acctId)}&tiktok_name=${encodeURIComponent(displayName)}`);
+  } catch (err) {
+    console.error('TikTok callback error:', err);
+    return res.redirect(`/?tiktok_error=${encodeURIComponent(err.message || 'TikTok connection failed.')}`);
   }
 });
 
@@ -870,11 +1046,50 @@ app.post('/api/tiktok/connect-code', async (req, res) => {
   }
 });
 
+// Serialize TikTok draft uploads on the server so concurrent requests don't OOM the 512Mi container or race on product patches
+let tiktokUploadChain = Promise.resolve();
+function runSerializedTikTokUpload(fn) {
+  const run = tiktokUploadChain.then(fn, fn);
+  tiktokUploadChain = run.catch(() => {});
+  return run;
+}
+
+const tiktokUploadJobs = new Map();
+function pruneOldUploadJobs() {
+  const cutoff = Date.now() - 30 * 60 * 1000;
+  for (const [id, job] of tiktokUploadJobs.entries()) {
+    if ((job.updatedAt || job.startedAt || 0) < cutoff) {
+      tiktokUploadJobs.delete(id);
+    }
+  }
+}
+
+app.get('/api/tiktok/upload-draft/:jobId', async (req, res) => {
+  try {
+    const caller = await verifyOwner(req);
+    const jobId = String(req.params.jobId || '').trim();
+    const job = tiktokUploadJobs.get(jobId);
+    if (!job || job.ownerUid !== caller.uid) {
+      return res.status(404).json({ error: 'Upload job not found.' });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      jobId: job.id,
+      status: job.status,
+      result: job.result || null,
+      error: job.error || null,
+      code: job.code || null,
+    });
+  } catch (err) {
+    return res.status(err.status || 401).json({ error: err.message || 'Unauthorized' });
+  }
+});
+
 // Authenticated real TikTok Draft Upload endpoint (streams MP4 from Drive -> TikTok Inbox)
 app.post('/api/tiktok/upload-draft', async (req, res) => {
   try {
     const caller = await verifyOwner(req);
-    const { productDocId, postId, account, driveFileId, durationKey } = req.body || {};
+    const { productDocId, postId, account, driveFileId, durationKey, async: isAsync } = req.body || {};
     const acctId = normalizeAccountId(account);
     const cutKey = ['short', 'normal', 'long'].includes(String(durationKey || '').toLowerCase())
       ? String(durationKey).toLowerCase()
@@ -883,8 +1098,8 @@ app.post('/api/tiktok/upload-draft', async (req, res) => {
     if (!productDocId || !postId || !acctId || !driveFileId) {
       return res.status(400).json({ error: 'Missing required fields (productDocId, postId, account, driveFileId).' });
     }
-    if (!/^[A-Za-z0-9_-]+$/.test(String(driveFileId)) || !allowedDriveVideoIds.has(String(driveFileId))) {
-      return res.status(400).json({ error: 'Invalid or unrecognized Drive video ID.' });
+    if (!/^[A-Za-z0-9_-]+$/.test(String(driveFileId))) {
+      return res.status(400).json({ error: 'Invalid Drive video ID.' });
     }
 
     // Verify caller owns the target product document in PostgreSQL
@@ -893,152 +1108,236 @@ app.post('/api/tiktok/upload-draft', async (req, res) => {
       return res.status(403).json({ error: 'You do not have permission to update this product.' });
     }
 
-    let { accessToken, displayName } = await ensureValidTikTokAccessToken(acctId, false);
-    if (!accessToken) {
-      return res.status(409).json({
-        code: 'tiktok_not_connected',
-        error: `Account ${acctId} is not connected yet. Open "TikTok Accounts" in the top bar to connect it.`,
-      });
+    // Allow either static catalog IDs or any Drive ID belonging to this owned product
+    const targetFileId = String(driveFileId);
+    const belongsToProduct = (existingProduct.posts || []).some((p) =>
+      [p.driveFileId, p.shortDriveFileId, p.normalDriveFileId, p.longDriveFileId].includes(targetFileId)
+    );
+    if (!allowedDriveVideoIds.has(targetFileId) && !belongsToProduct) {
+      return res.status(400).json({ error: 'Unrecognized Drive video ID.' });
     }
 
-    // Download MP4 from Google Drive
-    const driveUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveFileId)}&export=download&confirm=t`;
-    const fileResp = await fetch(driveUrl, { redirect: 'follow' });
-    if (!fileResp.ok) {
-      return res.status(502).json({ error: `Could not fetch video from Google Drive (HTTP ${fileResp.status}).` });
-    }
-    const contentType = fileResp.headers.get('content-type') || '';
-    if (contentType.includes('text/html')) {
-      return res.status(502).json({
-        error: 'Google Drive returned a login/confirmation page instead of the MP4. Ensure the file is link-shared.',
-      });
-    }
-    const videoBuf = Buffer.from(await fileResp.arrayBuffer());
-    const videoSize = videoBuf.length;
-    if (videoSize <= 0) {
-      return res.status(502).json({ error: 'Downloaded video from Drive was empty.' });
-    }
-
-    const { chunkSize, totalChunks } = computeChunkPlan(videoSize);
-    const initPayload = {
-      source_info: {
-        source: 'FILE_UPLOAD',
-        video_size: videoSize,
-        chunk_size: chunkSize,
-        total_chunk_count: totalChunks,
-      },
-    };
-
-    const doInit = (tok) =>
-      fetch(TIKTOK_INIT_URL, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${tok}`,
-          'Content-Type': 'application/json; charset=UTF-8',
-        },
-        body: JSON.stringify(initPayload),
-      });
-
-    let initResp = await doInit(accessToken);
-    if (initResp.status === 401) {
-      const refreshed = await ensureValidTikTokAccessToken(acctId, true);
-      if (refreshed.accessToken) {
-        accessToken = refreshed.accessToken;
-        initResp = await doInit(accessToken);
+    const executeUpload = () => runSerializedTikTokUpload(async () => {
+      let { accessToken, displayName } = await ensureValidTikTokAccessToken(acctId, false);
+      if (!accessToken) {
+        return {
+          status: 409,
+          body: {
+            code: 'tiktok_not_connected',
+            error: `Account ${acctId} is not connected yet. Open "TikTok Accounts" in the top bar to connect it.`,
+          },
+        };
       }
-    }
 
-    const initJson = await initResp.json();
-    const errCode = initJson?.error?.code || '';
-    if (!initResp.ok || (errCode && errCode !== 'ok')) {
-      if (errCode === 'spam_risk_too_many_pending_share') {
-        return res.status(429).json({
-          code: errCode,
-          error: `TikTok inbox limit reached for ${displayName || `Account ${acctId}`} (~5 unopened draft notifications). Open TikTok → Inbox → System Notifications to clear pending drafts, then retry.`,
+      // Download MP4 from Google Drive
+      const driveUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(targetFileId)}&export=download&confirm=t`;
+      const fileResp = await fetch(driveUrl, { redirect: 'follow' });
+      if (!fileResp.ok) {
+        return { status: 502, body: { error: `Could not fetch video from Google Drive (HTTP ${fileResp.status}).` } };
+      }
+      const contentType = fileResp.headers.get('content-type') || '';
+      if (contentType.includes('text/html')) {
+        return {
+          status: 502,
+          body: {
+            error: 'Google Drive returned a login/confirmation page instead of the MP4. Ensure the file is link-shared.',
+          },
+        };
+      }
+      const videoBuf = Buffer.from(await fileResp.arrayBuffer());
+      const videoSize = videoBuf.length;
+      if (videoSize <= 0) {
+        return { status: 502, body: { error: 'Downloaded video from Drive was empty.' } };
+      }
+
+      const { chunkSize, totalChunks } = computeChunkPlan(videoSize);
+      const initPayload = {
+        source_info: {
+          source: 'FILE_UPLOAD',
+          video_size: videoSize,
+          chunk_size: chunkSize,
+          total_chunk_count: totalChunks,
+        },
+      };
+
+      const doInit = (tok) =>
+        fetch(TIKTOK_INIT_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${tok}`,
+            'Content-Type': 'application/json; charset=UTF-8',
+          },
+          body: JSON.stringify(initPayload),
         });
+
+      let initResp = await doInit(accessToken);
+      if (initResp.status === 401) {
+        const refreshed = await ensureValidTikTokAccessToken(acctId, true);
+        if (refreshed.accessToken) {
+          accessToken = refreshed.accessToken;
+          initResp = await doInit(accessToken);
+        }
       }
-      return res.status(502).json({
-        code: errCode || 'init_failed',
-        error: initJson?.error?.message || `TikTok upload init failed (HTTP ${initResp.status}).`,
+
+      const initJson = await initResp.json();
+      const errCode = initJson?.error?.code || '';
+      if (!initResp.ok || (errCode && errCode !== 'ok')) {
+        if (errCode === 'spam_risk_too_many_pending_share') {
+          return {
+            status: 429,
+            body: {
+              code: errCode,
+              error: `TikTok inbox limit reached for ${displayName || `Account ${acctId}`} (~5 unopened draft notifications). Open TikTok → Inbox → System Notifications to clear pending drafts, then retry.`,
+            },
+          };
+        }
+        return {
+          status: 502,
+          body: {
+            code: errCode || 'init_failed',
+            error: initJson?.error?.message || `TikTok upload init failed (HTTP ${initResp.status}).`,
+          },
+        };
+      }
+
+      const publishId = initJson.data?.publish_id;
+      const uploadUrl = initJson.data?.upload_url;
+      if (!publishId || !uploadUrl) {
+        return { status: 502, body: { error: 'TikTok did not return upload_url or publish_id.' } };
+      }
+
+      let offset = 0;
+      for (let i = 0; i < totalChunks; i += 1) {
+        const len = i === totalChunks - 1 ? videoSize - offset : chunkSize;
+        const chunk = videoBuf.subarray(offset, offset + len);
+        const end = offset + chunk.length - 1;
+        const putResp = await fetch(uploadUrl, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'video/mp4',
+            'Content-Length': String(chunk.length),
+            'Content-Range': `bytes ${offset}-${end}/${videoSize}`,
+          },
+          body: chunk,
+        });
+        if (![200, 201, 206].includes(putResp.status)) {
+          return { status: 502, body: { error: `TikTok chunk ${i + 1}/${totalChunks} failed (HTTP ${putResp.status}).` } };
+        }
+        offset = end + 1;
+      }
+
+      // Quick TikTok draft status check (up to 20s / 4 checks) — chunks are already uploaded,
+      // so transient HTML/5xx responses from TikTok's status CDN must never fail the upload.
+      let finalStatus = 'SEND_TO_USER_INBOX';
+      const deadline = Date.now() + 20_000;
+      for (let attempt = 0; attempt < 4 && Date.now() < deadline; attempt += 1) {
+        try {
+          const stResp = await fetch(TIKTOK_STATUS_URL, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json; charset=UTF-8',
+            },
+            body: JSON.stringify({ publish_id: publishId }),
+          });
+          const rawText = await stResp.text();
+          let stJson = null;
+          try {
+            stJson = JSON.parse(rawText);
+          } catch {
+            // TikTok CDN occasionally returns an HTML 502/503 page during status checks; ignore and retry
+            console.warn(`TikTok status check returned non-JSON (HTTP ${stResp.status}), retrying...`);
+            await new Promise((r) => setTimeout(r, 2000));
+            continue;
+          }
+          const st = stJson?.data?.status;
+          if (st) finalStatus = st;
+          if (st === 'SEND_TO_USER_INBOX' || st === 'PUBLISH_COMPLETE') {
+            break;
+          }
+          if (st === 'FAILED') {
+            return { status: 502, body: { error: `TikTok processing failed: ${JSON.stringify(stJson.data)}` } };
+          }
+        } catch (stErr) {
+          console.warn('TikTok status check error (ignored, chunks already uploaded):', stErr?.message || stErr);
+        }
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+
+      // Re-read latest product document right before patching so concurrent edits are never clobbered
+      const latestProduct = (await db.getProductByDocId(String(productDocId))) || existingProduct;
+      const uploadedAt = new Date().toISOString();
+      const updatedPosts = (latestProduct.posts || []).map((p) => {
+        if (p.id !== postId) return p;
+        const prevMap = p.draftStatuses && typeof p.draftStatuses === 'object' ? p.draftStatuses : {};
+        return {
+          ...p,
+          draftStatus: finalStatus,
+          publishId,
+          draftStatuses: {
+            ...prevMap,
+            [cutKey]: { status: finalStatus, publishId, uploadedAt },
+          },
+        };
       });
-    }
-
-    const publishId = initJson.data?.publish_id;
-    const uploadUrl = initJson.data?.upload_url;
-    if (!publishId || !uploadUrl) {
-      return res.status(502).json({ error: 'TikTok did not return upload_url or publish_id.' });
-    }
-
-    let offset = 0;
-    for (let i = 0; i < totalChunks; i += 1) {
-      const len = i === totalChunks - 1 ? videoSize - offset : chunkSize;
-      const chunk = videoBuf.subarray(offset, offset + len);
-      const end = offset + chunk.length - 1;
-      const putResp = await fetch(uploadUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'video/mp4',
-          'Content-Length': String(chunk.length),
-          'Content-Range': `bytes ${offset}-${end}/${videoSize}`,
-        },
-        body: chunk,
+      await db.patchProductDoc(String(productDocId), {
+        posts: updatedPosts,
+        updatedAt: uploadedAt,
       });
-      if (![200, 201, 206].includes(putResp.status)) {
-        return res.status(502).json({ error: `TikTok chunk ${i + 1}/${totalChunks} failed (HTTP ${putResp.status}).` });
-      }
-      offset = end + 1;
-    }
 
-    // Poll TikTok draft status (up to 90s)
-    let finalStatus = 'PROCESSING_UPLOAD';
-    const deadline = Date.now() + 90_000;
-    while (Date.now() < deadline) {
-      const stResp = await fetch(TIKTOK_STATUS_URL, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json; charset=UTF-8',
-        },
-        body: JSON.stringify({ publish_id: publishId }),
-      });
-      const stJson = await stResp.json();
-      finalStatus = stJson.data?.status || finalStatus;
-      if (finalStatus === 'SEND_TO_USER_INBOX' || finalStatus === 'PUBLISH_COMPLETE') {
-        break;
-      }
-      if (finalStatus === 'FAILED') {
-        return res.status(502).json({ error: `TikTok processing failed: ${JSON.stringify(stJson.data)}` });
-      }
-      await new Promise((r) => setTimeout(r, 2500));
-    }
-
-    // Persist draft status in PostgreSQL
-    const uploadedAt = new Date().toISOString();
-    const updatedPosts = (existingProduct.posts || []).map((p) => {
-      if (p.id !== postId) return p;
-      const prevMap = p.draftStatuses && typeof p.draftStatuses === 'object' ? p.draftStatuses : {};
       return {
-        ...p,
-        draftStatus: finalStatus,
-        publishId,
-        draftStatuses: {
-          ...prevMap,
-          [cutKey]: { status: finalStatus, publishId, uploadedAt },
+        status: 200,
+        body: {
+          ok: true,
+          publishId,
+          status: finalStatus,
+          durationKey: cutKey,
+          uploadedAt,
+          displayName: displayName || `Account ${acctId}`,
         },
       };
     });
-    await db.patchProductDoc(String(productDocId), {
-      posts: updatedPosts,
-      updatedAt: uploadedAt,
-    });
 
-    return res.json({
-      ok: true,
-      publishId,
-      status: finalStatus,
-      durationKey: cutKey,
-      displayName: displayName || `Account ${acctId}`,
-    });
+    if (isAsync) {
+      pruneOldUploadJobs();
+      const jobId = crypto.randomUUID();
+      const job = {
+        id: jobId,
+        ownerUid: caller.uid,
+        status: 'running',
+        result: null,
+        error: null,
+        code: null,
+        startedAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      tiktokUploadJobs.set(jobId, job);
+
+      executeUpload()
+        .then((result) => {
+          if (result && result.status >= 200 && result.status < 300) {
+            job.status = 'completed';
+            job.result = result.body;
+          } else {
+            job.status = 'failed';
+            job.error = result?.body?.error || 'Upload failed.';
+            job.code = result?.body?.code || null;
+          }
+          job.updatedAt = Date.now();
+        })
+        .catch((err) => {
+          console.error('Async upload draft error:', err);
+          job.status = 'failed';
+          job.error = err?.message || 'Upload failed.';
+          job.code = err?.code || null;
+          job.updatedAt = Date.now();
+        });
+
+      return res.status(202).json({ ok: true, async: true, jobId });
+    }
+
+    const result = await executeUpload();
+    return res.status(result.status).json(result.body);
   } catch (err) {
     console.error('Upload draft error:', err);
     return res.status(err.status || 500).json({ error: err.message || 'Upload failed.' });

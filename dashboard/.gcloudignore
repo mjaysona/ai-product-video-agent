@@ -13,4 +13,4 @@ eslint.config.js
 firestore.rules
 firebase-blueprint.json
 .firebaserc
-client/
+/client/

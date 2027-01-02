@@ -50,11 +50,15 @@ DEFAULT_SEQUENCE_SPEED_BY_PACE: dict[str, float] = {
 DEFAULT_SEQUENCE_MIN_OUT_SEC = 0.30
 DEFAULT_FAST_ZOOM_MAX = 1.14
 DEFAULT_XFADE_DURATION = 0.18
-DEFAULT_EDGE_GUARD_THRESHOLD = 6.5
-DEFAULT_MID_CUT_THRESHOLD = 15.0
+DEFAULT_EDGE_GUARD_THRESHOLD = 4.2
+DEFAULT_MID_CUT_THRESHOLD = 7.5
 DEFAULT_EDGE_WINDOW_SEC = 0.55
 DEFAULT_EDGE_SAFETY_PAD_SEC = 0.06
 DEFAULT_EDGE_MIN_DUR_SEC = 0.80
+DEFAULT_SHAKE_P90_ACC_PX = 1.5
+DEFAULT_SHAKE_P90_ROT_DEG = 0.18
+DEFAULT_SHAKE_MAX_STEP_PX = 18.0
+DEFAULT_SHAKE_MAX_ROT_DEG = 4.0
 
 STYLE_PRESETS: dict[str, dict] = {
     "account1_slow_v1": {
@@ -289,6 +293,76 @@ def probe_stream_info(path: Path) -> dict:
     }
 
 
+def _detect_opencv_relative_cuts(
+    src_path: Path,
+    start_sec: float,
+    end_sec: float,
+) -> list[tuple[float, float]]:
+    """Detect internal hard/jump cuts using relative MAD + p95 frame-diff spikes.
+
+    Catches static-tripod jump cuts where 70%+ of the background stays identical
+    (causing fixed-threshold FFmpeg scdet to score just below threshold).
+    """
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return []
+
+    raw_dur = end_sec - start_sec
+    if raw_dur <= 0.15:
+        return []
+
+    cap = cv2.VideoCapture(str(src_path))
+    if not cap.isOpened():
+        return []
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+    if fps <= 1.0:
+        fps = 30.0
+
+    # Seek slightly before start_sec and step cleanly through [start_sec, end_sec]
+    cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, start_sec * 1000.0))
+    prev = None
+    rows: list[tuple[float, float, float]] = []
+    max_frames = int(raw_dur * fps) + 12
+    for _ in range(max_frames):
+        ok, frame = cap.read()
+        if not ok:
+            break
+        t_abs = float(cap.get(cv2.CAP_PROP_POS_MSEC)) / 1000.0
+        t_rel = t_abs - start_sec
+        if t_rel > raw_dur + 0.04:
+            break
+        g = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 284)).astype(np.float32)
+        if prev is not None and 0.0 < t_rel < raw_dur:
+            ad = np.abs(g - prev)
+            rows.append((t_rel, float(np.mean(ad)), float(np.percentile(ad, 95))))
+        prev = g
+    cap.release()
+
+    if len(rows) < 4:
+        return []
+
+    m = np.array([r[1] for r in rows], dtype=np.float32)
+    q = np.array([r[2] for r in rows], dtype=np.float32)
+    cuts: list[tuple[float, float]] = []
+    for i, (t_rel, d, p95) in enumerate(rows):
+        neigh = [j for j in range(max(0, i - 5), min(len(rows), i + 6)) if j != i]
+        med_d = float(np.median(m[neigh])) if neigh else 0.5
+        med_q = float(np.median(q[neigh])) if neigh else 5.0
+        rd = d / max(med_d, 0.35)
+        rq = p95 / max(med_q, 2.0)
+        is_cut = (
+            (d >= 10.5 and rd >= 3.2)
+            or (d >= 5.5 and rd >= 4.2 and p95 >= 42.0)
+            or (p95 >= 65.0 and rq >= 4.0 and d >= 4.0)
+        )
+        if is_cut:
+            # Assign a strong score (>= 15.0) so both edge-guard and mid-cut splitting honor it
+            cuts.append((round(t_rel, 4), round(max(15.0, d), 3)))
+    return cuts
+
+
 def detect_internal_scene_cuts(
     src_path: Path,
     start_sec: float,
@@ -296,7 +370,7 @@ def detect_internal_scene_cuts(
     *,
     threshold: float = DEFAULT_EDGE_GUARD_THRESHOLD,
 ) -> list[tuple[float, float]]:
-    """Detect internal hard scene cuts inside [start_sec, end_sec] using FFmpeg scdet.
+    """Detect internal hard scene cuts inside [start_sec, end_sec] using FFmpeg scdet + OpenCV relative spikes.
 
     Returns a sorted list of (relative_time_sec, scd_score) pairs strictly inside the clip.
     """
@@ -331,6 +405,18 @@ def detect_internal_scene_cuts(
             t_rel = float(m.group(2))
             if 0.0 < t_rel < raw_dur:
                 cuts.append((round(t_rel, 4), round(score, 3)))
+
+    # Merge OpenCV relative-spike cuts (catches static-background tripod jump cuts)
+    for t_cv, s_cv in _detect_opencv_relative_cuts(src_path, start_sec, end_sec):
+        merged = False
+        for idx, (t_ex, s_ex) in enumerate(cuts):
+            if abs(t_ex - t_cv) <= 0.07:
+                cuts[idx] = (t_ex, max(s_ex, s_cv))
+                merged = True
+                break
+        if not merged:
+            cuts.append((t_cv, s_cv))
+
     cuts.sort(key=lambda item: item[0])
     return cuts
 
@@ -436,6 +522,125 @@ def sanitize_clip_bounds(
         min_dur_sec=min_dur_sec,
         max_source_sec=max_source_sec,
     )
+
+
+def measure_clip_camera_stability(
+    src_path: Path,
+    start_sec: float,
+    end_sec: float,
+    *,
+    max_p90_acc_px: float = DEFAULT_SHAKE_P90_ACC_PX,
+    max_p90_rot_deg: float = DEFAULT_SHAKE_P90_ROT_DEG,
+    max_step_px: float = DEFAULT_SHAKE_MAX_STEP_PX,
+    max_rot_deg: float = DEFAULT_SHAKE_MAX_ROT_DEG,
+    max_bg_p90_acc_px: float = 0.22,
+    max_bg_step_px: float = 1.10,
+    max_bg_reversals: int = 3,
+) -> dict:
+    """Measure handheld camera shake, mid-clip jolts, and native-1080p tripod-bump vibrations.
+
+    Uses both full-frame affine optical flow (for large jolts/twists) and a native-resolution
+    top-25% background-strip phase correlation (for 1-3px tripod-bump vibrations without false
+    positives from hands/product motion in the middle/bottom of the frame).
+    """
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return {"is_steady": True, "reason": "opencv_unavailable"}
+
+    cap = cv2.VideoCapture(str(src_path))
+    if not cap.isOpened():
+        return {"is_steady": True, "reason": "video_unreadable"}
+
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    cap.set(cv2.CAP_PROP_POS_FRAMES, int(max(0.0, start_sec) * fps))
+    n_frames = max(2, int(round((end_sec - start_sec) * fps)))
+
+    prev_g = None
+    prev_bg = None
+    dxs: list[float] = []
+    dys: list[float] = []
+    das: list[float] = []
+    bg_dxs: list[float] = []
+    bg_dys: list[float] = []
+    for _ in range(n_frames):
+        ok, frame = cap.read()
+        if not ok:
+            break
+        h = frame.shape[0]
+        bg = cv2.cvtColor(frame[: max(32, h // 4), :], cv2.COLOR_BGR2GRAY).astype(np.float32)
+        if prev_bg is not None:
+            (bdx, bdy), _ = cv2.phaseCorrelate(prev_bg, bg)
+            bg_dxs.append(float(bdx))
+            bg_dys.append(float(bdy))
+        prev_bg = bg
+
+        gray = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (320, 568))
+        if prev_g is not None:
+            pts = cv2.goodFeaturesToTrack(prev_g, maxCorners=100, qualityLevel=0.01, minDistance=15)
+            if pts is not None and len(pts) >= 6:
+                nxt, st, _ = cv2.calcOpticalFlowPyrLK(prev_g, gray, pts, None)
+                if nxt is not None and st is not None:
+                    m_prev = pts[st[:, 0] == 1]
+                    m_nxt = nxt[st[:, 0] == 1]
+                    if len(m_prev) >= 6:
+                        mat, _ = cv2.estimateAffinePartial2D(
+                            m_prev, m_nxt, method=cv2.RANSAC, ransacReprojThreshold=3.0
+                        )
+                        if mat is not None:
+                            dxs.append(float(mat[0, 2]))
+                            dys.append(float(mat[1, 2]))
+                            das.append(float(np.degrees(np.arctan2(mat[1, 0], mat[0, 0]))))
+        prev_g = gray
+    cap.release()
+
+    if len(dxs) < 4 or len(bg_dxs) < 4:
+        return {"is_steady": True, "reason": "insufficient_frames"}
+
+    ax, ay, aa = np.array(dxs), np.array(dys), np.array(das)
+    steps = np.sqrt(ax**2 + ay**2)
+    acc_xy = np.sqrt(np.diff(ax) ** 2 + np.diff(ay) ** 2)
+    acc_rot = np.abs(np.diff(aa))
+
+    p90_acc = round(float(np.percentile(acc_xy, 90)), 3)
+    p90_rot = round(float(np.percentile(acc_rot, 90)), 3)
+    peak_step = round(float(np.max(steps)), 2)
+    peak_rot = round(float(np.max(np.abs(aa))), 3)
+
+    bx, by = np.array(bg_dxs), np.array(bg_dys)
+    bg_steps = np.sqrt(bx**2 + by**2)
+    bg_acc = np.sqrt(np.diff(bx) ** 2 + np.diff(by) ** 2)
+    bg_p90_acc = round(float(np.percentile(bg_acc, 90)), 3)
+    bg_peak_step = round(float(np.max(bg_steps)), 2)
+    bg_rev = int(
+        np.sum((np.diff(np.sign(bx)) != 0) & (np.abs(bx[:-1]) > 0.25))
+        + np.sum((np.diff(np.sign(by)) != 0) & (np.abs(by[:-1]) > 0.25))
+    )
+
+    reasons: list[str] = []
+    if p90_acc >= max_p90_acc_px:
+        reasons.append(f"shaky_xy(p90_acc={p90_acc}px)")
+    if p90_rot >= max_p90_rot_deg:
+        reasons.append(f"shaky_rot(p90_rot={p90_rot}deg)")
+    if peak_step >= max_step_px:
+        reasons.append(f"camera_jolt(max_step={peak_step}px)")
+    if peak_rot >= max_rot_deg:
+        reasons.append(f"camera_twist(max_rot={peak_rot}deg)")
+    if bg_p90_acc >= max_bg_p90_acc_px and (bg_peak_step >= max_bg_step_px or bg_rev >= max_bg_reversals):
+        reasons.append(f"tripod_vibration(bg_step={bg_peak_step}px,bg_acc={bg_p90_acc}px,rev={bg_rev})")
+
+    return {
+        "is_steady": len(reasons) == 0,
+        "reason": ",".join(reasons) if reasons else "steady",
+        "p90_acc_px": p90_acc,
+        "p90_rot_deg": p90_rot,
+        "max_step_px": peak_step,
+        "max_rot_deg": peak_rot,
+        "bg_p90_acc_px": bg_p90_acc,
+        "bg_max_step_px": bg_peak_step,
+        "bg_reversals": bg_rev,
+    }
 
 
 def build_zoom_expression(
@@ -565,12 +770,12 @@ def _zoom_scale_suffix(
 ) -> str:
     has_zoom = abs(zoom_start - 1.0) > 1e-4 or abs(zoom_end - 1.0) > 1e-4
     if has_zoom:
-        up_w = int(round(width * 1.5))
-        up_h = int(round(height * 1.5))
+        up_w = int(round(width * 4.0))
+        up_h = int(round(height * 4.0))
         z_expr = build_zoom_expression(zoom_start, zoom_end, frames, curve=curve)
         return (
             f"fps={fps},"
-            f"scale={up_w}:{up_h}:force_original_aspect_ratio=decrease,"
+            f"scale={up_w}:{up_h}:force_original_aspect_ratio=decrease:flags=bilinear,"
             f"pad={up_w}:{up_h}:(ow-iw)/2:(oh-ih)/2,"
             f"zoompan=z='{z_expr}':d=1:"
             f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps},"
@@ -967,7 +1172,21 @@ def render_plan(
     edge_guard: bool = True,
     hwaccel: str = "cpu",
 ) -> dict:
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    clips_raw = plan.get("clips") or []
+    if not clips_raw:
+        raise ValueError(f"Plan {plan_path} has no clips.")
+
+    if not style and plan.get("style") in STYLE_PRESETS:
+        style = str(plan["style"])
+
     preset = STYLE_PRESETS[style] if style else None
+    if style:
+        style_errors = validate_style_plan(clips_raw, style)
+        if style_errors:
+            raise ValueError(
+                f"Plan {plan_path} violates {style} rules:\n- " + "\n- ".join(style_errors)
+            )
     eff_pace = preset["pace"] if preset else pace
     eff_audio = audio_mode if audio_mode else (preset["audio_mode"] if preset else "mute")
     eff_transitions = transitions if transitions is not None else (preset["transitions"] if preset else "none")
@@ -986,10 +1205,6 @@ def render_plan(
     _, stitch_vcodec_args = resolve_video_encoder(
         "nvenc" if video_encoder == "h264_nvenc" else "cpu", ffmpeg, fast_stitch=True
     )
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    clips_raw = plan.get("clips") or []
-    if not clips_raw:
-        raise ValueError(f"Plan {plan_path} has no clips.")
 
     source_map = _load_source_map(plan, analysis_path)
     wdir = work_dir or (Path("temp") / f"render_{output_path.stem}")

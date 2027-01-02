@@ -123,32 +123,141 @@ export interface UploadDraftError extends Error {
   code?: string;
 }
 
+export interface UploadDraftResult {
+  ok: boolean;
+  publishId: string;
+  status: string;
+  durationKey: string;
+  uploadedAt?: string;
+  displayName: string;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export function useUploadDraftMutation(getIdToken: () => Promise<string | null>) {
   return useMutation({
-    mutationFn: async (input: UploadDraftInput) => {
+    mutationFn: async (input: UploadDraftInput): Promise<UploadDraftResult> => {
       const token = await getIdToken();
       if (!token) throw new Error('Please sign in with Google first.');
-      const resp = await fetch('/api/tiktok/upload-draft', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(input),
-      });
+
+      // Step 1: Kick off async job (< 100ms). Retry once if the initial mobile request blips.
+      let resp: Response | null = null;
+      let startErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          resp = await fetch('/api/tiktok/upload-draft', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ ...input, async: true }),
+          });
+          startErr = null;
+          break;
+        } catch (err) {
+          startErr = err;
+          if (attempt === 0) await sleep(1200);
+        }
+      }
+      if (!resp) {
+        throw startErr instanceof Error ? startErr : new Error('Network error starting upload.');
+      }
+
       const data = await resp.json();
       if (!resp.ok) {
         const err: UploadDraftError = new Error(data.error || 'Upload failed.');
         err.code = data.code;
         throw err;
       }
-      return data as {
-        ok: boolean;
-        publishId: string;
-        status: string;
-        durationKey: string;
-        displayName: string;
-      };
+
+      // Synchronous fallback (if server returned 200 directly)
+      if (!data.async || !data.jobId) {
+        return data as UploadDraftResult;
+      }
+
+      // Step 2: Poll job status every 2.5s, resilient to mobile screen lock / brief network drops
+      const jobId = String(data.jobId);
+      const deadline = Date.now() + 210_000; // 3.5 minutes max
+      let consecutiveNetworkErrors = 0;
+
+      while (Date.now() < deadline) {
+        await sleep(2500);
+        let pollResp: Response;
+        try {
+          const freshToken = (await getIdToken()) || token;
+          pollResp = await fetch(`/api/tiktok/upload-draft/${encodeURIComponent(jobId)}`, {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${freshToken}` },
+            cache: 'no-store',
+          });
+          consecutiveNetworkErrors = 0;
+        } catch {
+          consecutiveNetworkErrors += 1;
+          if (consecutiveNetworkErrors >= 20) {
+            throw new Error(
+              'Connection lost while checking upload status. Refresh the page — your draft may already be in TikTok.'
+            );
+          }
+          continue;
+        }
+
+        // If container restarted mid-upload, check PostgreSQL via /api/products before giving up
+        if (pollResp.status === 404) {
+          try {
+            const freshToken = (await getIdToken()) || token;
+            const prodResp = await fetch('/api/products', {
+              headers: { Authorization: `Bearer ${freshToken}` },
+              cache: 'no-store',
+            });
+            if (prodResp.ok) {
+              const prodPayload = await prodResp.json();
+              const products = Array.isArray(prodPayload?.products) ? prodPayload.products : [];
+              const prod = products.find((p: any) => p.docId === input.productDocId);
+              const post = prod?.posts?.find((pt: any) => pt.id === input.postId);
+              const cutDraft =
+                post?.tiktokDrafts?.[input.durationKey] ||
+                (input.durationKey === 'normal' ? post?.tiktokDraft : null);
+              if (cutDraft?.publishId) {
+                return {
+                  ok: true,
+                  publishId: cutDraft.publishId,
+                  status: cutDraft.status || 'SEND_TO_USER_INBOX',
+                  durationKey: input.durationKey,
+                  uploadedAt: cutDraft.uploadedAt,
+                  displayName: cutDraft.displayName || input.account,
+                };
+              }
+            }
+          } catch {
+            // Fall through to clean error
+          }
+          throw new Error('Upload session was interrupted. Please check TikTok drafts or try again.');
+        }
+
+        if (!pollResp.ok) {
+          // Transient 5xx from load balancer/proxy -> keep polling
+          if (pollResp.status >= 500) continue;
+          const errData = await pollResp.json().catch(() => ({}));
+          const err: UploadDraftError = new Error(errData.error || 'Failed to check upload status.');
+          err.code = errData.code;
+          throw err;
+        }
+
+        const pollData = await pollResp.json();
+        if (pollData.status === 'completed' && pollData.result) {
+          return pollData.result as UploadDraftResult;
+        }
+        if (pollData.status === 'failed') {
+          const err: UploadDraftError = new Error(pollData.error || 'Upload failed.');
+          err.code = pollData.code || undefined;
+          throw err;
+        }
+      }
+
+      throw new Error(
+        'Upload is taking longer than expected. Refresh the page in a moment to see if it finished.'
+      );
     },
   });
 }

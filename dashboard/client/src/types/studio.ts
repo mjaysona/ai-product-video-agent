@@ -23,6 +23,11 @@ export interface DraftCutStatus {
   uploadedAt?: string;
 }
 
+export interface DurationCopy {
+  caption: string;
+  hashtags: string;
+}
+
 export interface PostItem {
   id: string;
   index: number;
@@ -31,11 +36,13 @@ export interface PostItem {
   videoFilename: string;
   caption: string;
   hashtags: string;
+  captionsByDuration?: Partial<Record<'short' | 'normal' | 'long', DurationCopy>>;
   driveFileId?: string;
   shortDriveFileId?: string;
   normalDriveFileId?: string;
   longDriveFileId?: string;
   posted?: boolean;
+  postedByDuration?: Partial<Record<'short' | 'normal' | 'long', boolean>>;
   draftStatus?: string;
   publishId?: string;
   draftStatuses?: Record<string, DraftCutStatus>;
@@ -99,6 +106,9 @@ export interface TikTokAccountStatus {
 export interface TikTokStatusPayload {
   ok: boolean;
   hasClientCredentials: boolean;
+  authorizeUrl?: string;
+  authorizeUrls?: Record<string, string>;
+  callbackUrl?: string;
   connectedCount: number;
   totalAccounts: number;
   accounts: TikTokAccountStatus[];

@@ -105,6 +105,66 @@ export function getPostDurations(post: PostItem): DurationCut[] {
   return cuts;
 }
 
+export function getPostCopy(
+  post: PostItem,
+  durationKey: 'short' | 'normal' | 'long' = 'normal'
+): { caption: string; hashtags: string } {
+  const entry = post.captionsByDuration?.[durationKey];
+  return {
+    caption: entry?.caption || post.caption,
+    hashtags: entry?.hashtags || post.hashtags,
+  };
+}
+
+export function isCutDrafted(
+  post: PostItem,
+  cutKey: 'short' | 'normal' | 'long' = 'normal'
+): boolean {
+  const perCut = post.draftStatuses?.[cutKey]?.status;
+  if (perCut) {
+    return perCut === 'SEND_TO_USER_INBOX' || perCut === 'PUBLISH_COMPLETE';
+  }
+  const hasAnyPerCut = Boolean(post.draftStatuses && Object.keys(post.draftStatuses).length > 0);
+  if (!hasAnyPerCut && cutKey === 'normal') {
+    return (
+      post.draftStatus === 'SEND_TO_USER_INBOX' ||
+      post.draftStatus === 'PUBLISH_COMPLETE'
+    );
+  }
+  return false;
+}
+
+export function isCutPosted(
+  post: PostItem,
+  cutKey: 'short' | 'normal' | 'long' = 'normal'
+): boolean {
+  if (post.postedByDuration && typeof post.postedByDuration[cutKey] === 'boolean') {
+    return Boolean(post.postedByDuration[cutKey]);
+  }
+  if (!post.postedByDuration && cutKey === 'normal') {
+    return Boolean(post.posted);
+  }
+  return false;
+}
+
+export function setCutPosted(
+  post: PostItem,
+  cutKey: 'short' | 'normal' | 'long',
+  nextPosted: boolean
+): PostItem {
+  const baseMap: Partial<Record<'short' | 'normal' | 'long', boolean>> = post.postedByDuration
+    ? { ...post.postedByDuration }
+    : post.posted
+    ? { normal: true }
+    : {};
+  baseMap[cutKey] = nextPosted;
+  return {
+    ...post,
+    postedByDuration: baseMap,
+    posted: Boolean(baseMap.normal),
+  };
+}
+
 export async function copyToClipboard(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);

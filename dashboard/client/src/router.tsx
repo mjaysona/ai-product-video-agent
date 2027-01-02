@@ -12,12 +12,14 @@ import { TikTokConnectDialog } from '@/components/TikTokConnectDialog';
 import { Button } from '@/components/ui/Button';
 import { useStudio } from '@/context/StudioContext';
 import { BoardPage } from '@/pages/BoardPage';
+import { DraftsPage } from '@/pages/DraftsPage';
 import { EditorPage } from '@/pages/EditorPage';
 import { AnimatePage } from '@/pages/AnimatePage';
 
 export interface BoardSearch {
   product?: string;
   tab?: 'captions' | 'thumbnails';
+  account?: string;
 }
 
 export interface EditorSearch {
@@ -215,8 +217,15 @@ const boardRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): BoardSearch => ({
     product: typeof search.product === 'string' && search.product ? search.product : undefined,
     tab: search.tab === 'thumbnails' ? 'thumbnails' : search.tab === 'captions' ? 'captions' : undefined,
+    account: typeof search.account === 'string' && search.account ? search.account : undefined,
   }),
   component: BoardPage,
+});
+
+const draftsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/drafts',
+  component: DraftsPage,
 });
 
 const editorRoute = createRoute({
@@ -239,7 +248,7 @@ const animateRoute = createRoute({
   component: AnimatePage,
 });
 
-const routeTree = rootRoute.addChildren([boardRoute, editorRoute, animateRoute]);
+const routeTree = rootRoute.addChildren([boardRoute, draftsRoute, editorRoute, animateRoute]);
 
 export const router = createRouter({
   routeTree,
