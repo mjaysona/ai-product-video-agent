@@ -368,7 +368,26 @@ app.get('/api/catalog/preview', requireAllowedUser, (_req, res) => {
 app.get('/api/products', requireAllowedUser, async (req, res) => {
   try {
     const ownerId = String(req.studioAuth.decoded?.uid || req.studioAuth.email);
-    const docs = await db.listProductsByOwner(ownerId);
+    let docs = await db.listProductsByOwner(ownerId);
+
+    const existingSlugs = new Set(docs.map((d) => d.slug));
+    let seededAny = false;
+    for (const item of initialCatalog) {
+      const slug = String(item.slug || item.id || '').trim();
+      if (!slug || existingSlugs.has(slug)) continue;
+      const docId = `${ownerId}_${slug}`;
+      await db.upsertProductDoc(docId, ownerId, slug, {
+        ...item,
+        ownerId,
+        slug,
+        updatedAt: new Date().toISOString(),
+      });
+      existingSlugs.add(slug);
+      seededAny = true;
+    }
+    if (seededAny) {
+      docs = await db.listProductsByOwner(ownerId);
+    }
 
     const orderMap = new Map(initialCatalog.map((c, idx) => [c.slug || c.id, idx]));
     docs.sort((a, b) => {
